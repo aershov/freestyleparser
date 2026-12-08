@@ -160,6 +160,69 @@ def imwrite_unicode(path, img, params=None):
         return False
 
 
+STILL_JPEG_QUALITY = 95  # cv2 IMWRITE_JPEG_QUALITY; ffmpeg -q:v 2 - сопоставимо
+
+
+def save_still(video_path, out_path, t_s=0.0, timeout=120):
+    """Единая точка создания стоп-кадра (превью попытки, кандидата,
+    live-попытки, сегмента, канвы ROI): кадр исходника на t_s секунд
+    файла (позиция в контейнере, слоумо пересчитывает вызывающий код)
+    в РОДНОМ разрешении - без привязки к FHD/16:9, без кропа по ROI.
+    Вертикальное видео ffmpeg поворачивает по метаданным сам.
+
+    Путь: ffmpeg с точным seek (-ss перед -i декодирует от ближайшего
+    кей-фрейма до нужного кадра - OpenCV на AVCHD .mts seek не умеет);
+    если seek за концом файла / ffmpeg упал - cv2 на том же времени;
+    затем первый кадр файла. Возвращает True при успехе."""
+    t_s = max(0.0, float(t_s or 0.0))
+    kwargs = {}
+    if sys.platform == 'win32':
+        kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+    # пишем во временный файл и подменяем атомарно: UI-поток может
+    # открыть превью, пока ffmpeg его ещё пишет
+    tmp_path = out_path + '.part.jpg'
+
+    def _ffmpeg(seek):
+        cmd = [get_ffmpeg_path(), '-hide_banner', '-nostdin', '-loglevel', 'error',
+               '-ss', f'{seek:.3f}', '-i', video_path, '-frames:v', '1',
+               '-q:v', '2']
+        cmd += ['-y', tmp_path]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=timeout, **kwargs)
+        except Exception:
+            return False
+        # seek за концом: код 0, но файл не создан/пустой
+        return r.returncode == 0 and os.path.exists(tmp_path) \
+            and os.path.getsize(tmp_path) > 0
+
+    def _cv2(seek):
+        cap = open_capture(video_path)
+        try:
+            if not cap.isOpened():
+                return False
+            if seek > 0:
+                cap.set(cv2.CAP_PROP_POS_MSEC, seek * 1000)
+            ok, frame = cap.read()
+        finally:
+            cap.release()
+        if not ok or frame is None:
+            return False
+        return imwrite_unicode(tmp_path, frame,
+                               [cv2.IMWRITE_JPEG_QUALITY, STILL_JPEG_QUALITY])
+
+    ok = _ffmpeg(t_s) or _cv2(t_s) or \
+        (t_s > 0 and (_ffmpeg(0.0) or _cv2(0.0)))
+    try:
+        if ok:
+            os.replace(tmp_path, out_path)
+        elif os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    except OSError:
+        return False
+    return ok
+
+
 def open_capture(video_path, backend=None):
     """cv2.VideoCapture с обходом проблемы Windows: если путь содержит
     не-ASCII (кириллица в имени пользователя) и открыть не удалось -

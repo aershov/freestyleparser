@@ -4,7 +4,16 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  # Сборка на PR в main: зелёный билд - валидация до мержа.
+  # Релиз (softprops) гейтится тегом, на PR не создаётся.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+# Новый пуш в ветку PR отменяет предыдущий прогон (main/теги не трогаем)
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   # нужно softprops/action-gh-release для создания релиза и загрузки ассетов;

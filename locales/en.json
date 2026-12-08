@@ -472,5 +472,12 @@
   "Не удалось снять превью {file} из исходника - беру кадр из клипа": "Failed to grab thumbnail {file} from the source video - using a frame from the clip",
   "Папки:": "Folders:",
   "Список папок в FreestyleParser на рабочем столе,\nновые сверху. Выбор - сразу открыть папку.": "Folders in FreestyleParser on the Desktop,\nnewest first. Pick one to open it right away.",
-  "Рабочая папка из списка: {folder}": "Working folder from the list: {folder}"
+  "Рабочая папка из списка: {folder}": "Working folder from the list: {folder}",
+  "[{i}/{n}] {file}: файла нет на диске - пропускаю": "[{i}/{n}] {file}: file not found on disk - skipping",
+  "Выберите файлы тренировки в блоке «Файлы» - после этого можно задать область интереса и запустить обработку": "Select the training files in the “Files” block - then you can set the region of interest and start processing",
+  "Исходные видео этой тренировки не найдены (флешка не подключена?) - обработка недоступна. Готовые попытки можно смотреть и размечать как обычно. Подключите носитель - блок включится сам.": "Source videos for this training were not found (is the drive plugged in?) - processing is unavailable. Cut attempts can still be viewed and tagged as usual. Plug in the drive and this block will turn on by itself.",
+  "Нет на диске: {missing} из {total} файлов - при обработке они будут пропущены": "Missing on disk: {missing} of {total} files - they will be skipped during processing",
+  "Исходные видео не найдены на диске - подключите носитель с тренировкой": "Source videos not found on disk - plug in the drive with the training",
+  "✂️ Нет исходников": "✂️ No sources",
+  "Файла нет на диске - пропускаю: {file}": "File not found on disk - skipping: {file}"
 }

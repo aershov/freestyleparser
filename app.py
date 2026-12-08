@@ -319,6 +319,8 @@ class FreestyleParserApp:
                   f"выберите день (📅) или папку (Изменить)")
         # «Обработать»/«Продолжить» - по точке продолжения текущей папки
         self.update_process_button_state()
+        # блок обработки живой, только если есть исходники на диске
+        self._apply_sources_state()
         # Запускаем периодическое обновление
         self.root.after(1000, self.periodic_update)
         # после отрисовки окна: пересчитать колонки сетки попыток
@@ -358,6 +360,7 @@ class FreestyleParserApp:
             if self.need_update_files:
                 self.need_update_files = False
                 self._render_file_list()
+            self._poll_sources()
             if self.processing:
                 self.progress_var.set(min(self._progress_percent, 100.0))
                 self._update_progress_info()
@@ -525,6 +528,124 @@ class FreestyleParserApp:
             if not exists or (partial_work and base not in processed
                               and not self._file_is_done(base)):
                 self.listbox_files.itemconfig(i, fg='#d32f2f')
+        self._apply_sources_state()
+
+    # === Наличие исходников: блок обработки живой, только если есть
+    # что обрабатывать (прошлая тренировка без флешки - только просмотр) ===
+
+    def _sources_state(self):
+        """('none' | 'missing' | 'partial' | 'ok', нет на диске, всего).
+        none - файлы не выбраны (первичная обработка), missing - выбраны,
+        но ни одного нет (флешка не подключена / исходники удалены)."""
+        files = [f for f in self.selected_files if isinstance(f, str)]
+        if not files:
+            return 'none', 0, 0
+        missing = sum(1 for f in files if not os.path.exists(f))
+        if missing == len(files):
+            return 'missing', missing, len(files)
+        return ('partial' if missing else 'ok'), missing, len(files)
+
+    def _available_sources(self):
+        """Выбранные исходники, которые реально есть на диске."""
+        return [f for f in self.selected_files
+                if isinstance(f, str) and os.path.exists(f)]
+
+    def _skip_missing_source(self, video_path, file_index):
+        """True (и запись в лог), если исходника нет на диске - файл
+        пропускается, остальные обрабатываются."""
+        if os.path.exists(video_path):
+            return False
+        self.log(i18n.tr("[{i}/{n}] {file}: файла нет на диске - пропускаю",
+                         i=file_index + 1, n=len(self.selected_files),
+                         file=os.path.basename(video_path)), logging.WARNING)
+        return True
+
+    def _set_tree_state(self, widget, enabled, skip=()):
+        """Включает/выключает все контролы внутри widget (рекурсивно)."""
+        for w in widget.winfo_children():
+            if w in skip:
+                continue
+            try:
+                if isinstance(w, ttk.Combobox):
+                    w.config(state='readonly' if enabled else 'disabled')
+                elif isinstance(w, (tk.Button, tk.Entry, tk.Checkbutton, tk.Label)):
+                    w.config(state=tk.NORMAL if enabled else tk.DISABLED)
+            except tk.TclError:
+                pass
+            self._set_tree_state(w, enabled, skip)
+
+    def _apply_sources_state(self):
+        """Блоки «Область интереса» и «Настройки обработки» доступны только
+        при наличии исходников на диске. Без них - серые с подсказкой;
+        попытки, атлеты, экспорт работают по готовым клипам как обычно."""
+        if not hasattr(self, 'frame_output') or not hasattr(self, 'sources_hint_label'):
+            return
+        state, missing, total = self._sources_state()
+        enabled = state in ('ok', 'partial')
+        if state == 'none':
+            hint, color = i18n.tr("Выберите файлы тренировки в блоке «Файлы» - "
+                                  "после этого можно задать область интереса "
+                                  "и запустить обработку"), '#777777'
+        elif state == 'missing':
+            hint, color = i18n.tr("Исходные видео этой тренировки не найдены "
+                                  "(флешка не подключена?) - обработка недоступна. "
+                                  "Готовые попытки можно смотреть и размечать как "
+                                  "обычно. Подключите носитель - блок включится сам."), \
+                '#c62828'
+        elif state == 'partial':
+            hint, color = i18n.tr("Нет на диске: {missing} из {total} файлов - "
+                                  "при обработке они будут пропущены",
+                                  missing=missing, total=total), '#ef6c00'
+        else:
+            hint, color = '', None
+        lbl = self.sources_hint_label
+        if hint:
+            lbl.config(text=hint, fg=color, state=tk.NORMAL)
+            if not lbl.winfo_manager():
+                lbl.pack(fill=tk.X, padx=8, pady=(2, 4))
+        else:
+            lbl.pack_forget()
+        # пока идёт обработка/нарезка кнопками управляют воркеры
+        if self.processing or self.scan_running or self.cut_running:
+            return
+        self._roi_locked = not enabled
+        self._set_tree_state(self.frame_roi_controls, enabled)
+        # шапка сворачивания панели (кнопка −/+) остаётся живой
+        header = getattr(self.frame_output, '_collapse_header', None)
+        self._set_tree_state(self.frame_output, enabled,
+                             skip=(lbl, self.button_stop, header))
+        if enabled:
+            # комбобокс слоумо живой только при включённом чекбоксе
+            self.slowmo_combo.config(
+                state='readonly' if self.slowmo_var.get() else 'disabled')
+        if not hasattr(self, '_frame_fg'):
+            self._frame_fg = self.frame_output.cget('fg')
+        fg = self._frame_fg if enabled else '#999999'
+        self.frame_output.config(fg=fg)
+        self.frame_roi.config(fg=fg)
+
+    def _poll_sources(self):
+        """Раз в ~3с: появились/пропали исходники (воткнули/вынули флешку) -
+        перерисовать список файлов и состояние блоков без перезапуска."""
+        now = time.time()
+        if now - getattr(self, '_sources_poll_t', 0.0) < 3.0:
+            return
+        self._sources_poll_t = now
+        sig = tuple(os.path.exists(f) for f in self.selected_files
+                    if isinstance(f, str))
+        if sig == getattr(self, '_sources_sig', None):
+            return
+        first = not hasattr(self, '_sources_sig')
+        self._sources_sig = sig
+        if first:
+            return
+        avail = self._available_sources()
+        cur = getattr(self, 'current_video_for_roi', None)
+        if avail and (not cur or not os.path.exists(cur)):
+            self.current_video_for_roi = avail[0]
+        self._render_file_list()
+        self.update_cut_button_state()
+        self.need_update_attempts = True
 
     def _folder_has_work(self):
         """Есть ли в папке следы обработки (значит, недоделанные файлы -
@@ -1234,6 +1355,11 @@ class FreestyleParserApp:
         if not self.selected_files:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Сначала выберите файлы для обработки"))
             return
+        if not self._available_sources():
+            messagebox.showwarning(i18n.tr("Предупреждение"),
+                                   i18n.tr("Исходные видео не найдены на диске - "
+                                           "подключите носитель с тренировкой"))
+            return
 
         if not self.roi:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Сначала выберите область интереса"))
@@ -1341,7 +1467,11 @@ class FreestyleParserApp:
         return self._audio_stream_cache[video_path]
 
     def _get_file_duration(self, video_path):
-        """Длительность видеофайла в секундах (с кэшем по файлу)"""
+        """Длительность видеофайла в секундах (с кэшем по файлу).
+        Файла нет на диске - 0 без вызова ffprobe и без кэша (флешку
+        могут подключить позже)."""
+        if not video_path or not os.path.isfile(video_path):
+            return 0.0
         if video_path not in self._file_duration_cache:
             try:
                 d = float(subprocess.check_output(
@@ -1357,6 +1487,8 @@ class FreestyleParserApp:
         Без слоумо - потоковое копирование: размер = битрейт * длительность.
         Слоумо - перекодирование x264 crf18: по замеру на реальном 4K-исходнике
         выход получается ~в 3 раза меньше битрейта камеры (эмпирический /3)."""
+        if not video_path or not os.path.isfile(video_path):
+            return 0
         slowmo = self._ui_slowmo_factor()
         try:
             size = os.path.getsize(video_path)
@@ -1619,7 +1751,8 @@ class FreestyleParserApp:
             self.log(i18n.tr("Файлы {files} успешно обработаны.", files=files))
             if self.processing:
                 for f in files:
-                    self._mark_processed(f, 'auto')
+                    if os.path.exists(f):
+                        self._mark_processed(f, 'auto')
                 self._clear_processing_state()
                 self.log(i18n.tr("Прогон завершён полностью - точка продолжения сброшена"))
             self._log_processing_summary(i18n.tr("Нарезка всех попыток (авто)"),
@@ -1656,7 +1789,7 @@ class FreestyleParserApp:
                           log_fn=self.log)
             self.save_candidates()
             if self.processing:
-                for f in self.selected_files:
+                for f in self._available_sources():
                     self._mark_processed(f, 'manual')
             self._log_processing_summary(i18n.tr("Скан разметок (ручной)"),
                                          self.selected_files, t0, self.processing)
@@ -1682,6 +1815,7 @@ class FreestyleParserApp:
             if hasattr(self, 'progress_info_var'):
                 self.progress_info_var.set('')
             self.update_process_button_state()
+            self._apply_sources_state()
         self.update_cut_button_state()
 
     # === Режим «Просмотр без сохранения» ===
@@ -1693,6 +1827,11 @@ class FreestyleParserApp:
         self.save_processing_config()
         if not self.selected_files:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Сначала выберите файлы для обработки"))
+            return
+        if not self._available_sources():
+            messagebox.showwarning(i18n.tr("Предупреждение"),
+                                   i18n.tr("Исходные видео не найдены на диске - "
+                                           "подключите носитель с тренировкой"))
             return
         if not self.roi:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Сначала выберите область интереса"))
@@ -2171,6 +2310,8 @@ class FreestyleParserApp:
                                      i=file_index + 1, n=len(self.selected_files),
                                      file=os.path.basename(video_path)))
                     continue
+                if self._skip_missing_source(video_path, file_index):
+                    continue
                 self.log(i18n.tr("[{i}/{n}] "
                                  "Поиск попыток: {file} ...", i=file_index + 1,
                                  n=len(self.selected_files),
@@ -2346,6 +2487,8 @@ class FreestyleParserApp:
                                      i=file_index + 1, n=len(self.selected_files),
                                      file=os.path.basename(video_path)))
                     continue
+                if self._skip_missing_source(video_path, file_index):
+                    continue
                 base = os.path.splitext(os.path.basename(video_path))[0]
                 self.log(i18n.tr("[{i}/{n}] "
                                  "Скан атлетов: {file} ...", i=file_index + 1,
@@ -2516,10 +2659,17 @@ class FreestyleParserApp:
         with self._candidates_lock:
             selected = [c for c in self.candidates
                         if c['status'] == 'pending' and c.get('selected')]
-        n = len(selected) + len(getattr(self, 'selected_segments', set()))
+        sel_keys = getattr(self, 'selected_segments', set())
+        n = len(selected) + len(sel_keys)
         # компактный текст: панель попыток узкая, длинная подпись обрезается
         text = i18n.tr("✂️ Нарезать")
         if n > 0:
+            srcs = [c.get('file') for c in selected] + \
+                [s.get('file') for s in self.athlete_segments
+                 if s.get('key') in sel_keys]
+            if not any(f and os.path.exists(self.get_absolute_path(f)) for f in srcs):
+                btn.config(state=tk.DISABLED, text=i18n.tr("✂️ Нет исходников"))
+                return
             try:
                 start_pad = self.processing_params['attempt_start_padding']
                 end_pad = self.processing_params['attempt_end_padding']
@@ -3283,6 +3433,14 @@ class FreestyleParserApp:
         # --- Параметры обработки ---
         self.frame_output = tk.LabelFrame(self.left_inner, text=i18n.tr("Настройки обработки"))
         self.frame_output.pack(pady=10, fill=tk.X)
+        # подсказка, когда обрабатывать нечего (нет файлов / нет исходников);
+        # показывается/прячется в _apply_sources_state. Контейнер - первым,
+        # чтобы подсказка стояла над параметрами (под шапкой сворачивания)
+        self.sources_hint_box = tk.Frame(self.frame_output)
+        self.sources_hint_box.pack(fill=tk.X)
+        self.sources_hint_label = tk.Label(self.sources_hint_box, text='',
+                                           justify=tk.LEFT, anchor='w',
+                                           wraplength=440, font=('Arial', 9))
 
         param_defs = [
             ('min_pause_duration', i18n.tr('Пауза между попытками')),
@@ -3749,6 +3907,7 @@ class FreestyleParserApp:
         поэтому при сворачивании фиксируем высоту."""
         frame._collapse_info = {}
         header = tk.Frame(frame)
+        frame._collapse_header = header
         kids = frame.winfo_children()
         if kids:
             header.pack(side=tk.TOP, fill=tk.X, before=kids[0])
@@ -5072,6 +5231,8 @@ class FreestyleParserApp:
             self.logger.log(level, message)
 
     def on_click(self, event):
+        if getattr(self, '_roi_locked', False):
+            return
         self.canvas.focus_set()
         if self.roi_mode == "rectangle":
             self.start_x = event.x
@@ -5099,6 +5260,8 @@ class FreestyleParserApp:
                                       fill="red", width=2, tags="roi_polygon")
 
     def on_drag(self, event):
+        if getattr(self, '_roi_locked', False):
+            return
         if self.dragging and self.roi_mode == "rectangle":
             self.end_x = event.x
             self.end_y = event.y
@@ -5106,6 +5269,8 @@ class FreestyleParserApp:
             self.canvas.create_rectangle(self.start_x, self.start_y, self.end_x, self.end_y, outline="red", tags="roi_rectangle")
 
     def on_release(self, event):
+        if getattr(self, '_roi_locked', False):
+            return
         if self.dragging and self.roi_mode == "rectangle":
             self.dragging = False
             self.end_x = event.x
@@ -5116,6 +5281,8 @@ class FreestyleParserApp:
 
     def _roi_undo_point(self, event=None):
         """Backspace: убрать последнюю точку рисуемого многоугольника"""
+        if getattr(self, '_roi_locked', False):
+            return "break"
         if self.roi_mode != "polygon" or not self.drawing_polygon \
                 or not self.roi_points:
             return "break"
@@ -5135,6 +5302,8 @@ class FreestyleParserApp:
 
     def finish_polygon(self, event):
         """Завершает рисование многоугольника"""
+        if getattr(self, '_roi_locked', False):
+            return
         if self.roi_mode == "polygon" and self.drawing_polygon and len(self.roi_points) >= 3:
             # Замыкаем многоугольник
             if len(self.roi_points) > 2:
@@ -5171,6 +5340,8 @@ class FreestyleParserApp:
         if selection:
             index = selection[0]
             if 0 <= index < len(self.selected_files):
+                if not os.path.exists(self.selected_files[index]):
+                    return  # нет на диске - кадр не взять, остаётся canvas.jpg
                 self.current_video_for_roi = self.selected_files[index]
                 self.current_frame_position = 0.5  # Сбрасываем позицию на середину
                 self.create_canvas_from_video(self.current_video_for_roi)
@@ -6335,6 +6506,9 @@ class FreestyleParserApp:
         return self.show_canvas_with_roi(canvas_path)
 
     def create_canvas_from_video(self, video_path):
+        if not video_path or not os.path.isfile(video_path):
+            # исходника нет на диске - кадр не взять, остаётся canvas.jpg папки
+            return
         if os.path.exists(self.output_folder):
             work_folder = self.output_folder
         else:

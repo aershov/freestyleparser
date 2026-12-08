@@ -15,7 +15,6 @@ import logging
 import re
 import shutil
 from utils import *
-import splitter
 import athlete_attribution
 from athlete_attribution import AthleteAttribution
 import time
@@ -31,11 +30,32 @@ import sys
 import pathlib
 import traceback
 
+def _git_version(base):
+    """Последний git-тег (как build.py) - для запуска из исходников, где
+    version.txt остаётся от прошлой сборки и устаревает. Молча None,
+    если git нет / не репозиторий / долго."""
+    try:
+        kwargs = {}
+        if sys.platform == 'win32':
+            kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        out = subprocess.run(['git', 'describe', '--tags', '--abbrev=0'],
+                             cwd=base, capture_output=True, timeout=3, **kwargs)
+        v = out.stdout.decode('utf-8', 'replace').strip().lstrip('v')
+        return v if out.returncode == 0 and v else None
+    except Exception:
+        return None
+
+
 def _load_app_version():
     """Версия из version.txt, который build.py пишет из git-тега при сборке
-    (в бандле и рядом с исходниками). Fallback - 'dev'."""
+    (в бандле). Из исходников - сначала последний git-тег, version.txt -
+    запасной вариант. Fallback - 'dev'."""
+    base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    if not getattr(sys, 'frozen', False):
+        v = _git_version(base)
+        if v:
+            return v
     try:
-        base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(base, 'version.txt')) as f:
             v = f.read().strip()
             if v:
@@ -2041,6 +2061,7 @@ class FreestyleParserApp:
         нарезка попыток и автоатрибуция по банкам подтверждённых атлетов."""
         t0 = time.time()
         try:
+            import splitter  # лениво: torch+ultralytics
             # ROI как в сканировании: полигон/прям без преобразований -
             # иначе детекция уходит (bbox-кроп меняет масштаб атлета для YOLO)
             roi = self.roi
@@ -2246,6 +2267,7 @@ class FreestyleParserApp:
         Подтверждение сегмента пополняет реестр."""
         t0 = time.time()
         try:
+            import splitter  # лениво: torch+ultralytics
             # ROI как в сканировании (полигон/прям без преобразований)
             roi = self.roi
             self._prune_athlete_mapping()

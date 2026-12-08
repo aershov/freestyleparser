@@ -1467,7 +1467,11 @@ class FreestyleParserApp:
         return self._audio_stream_cache[video_path]
 
     def _get_file_duration(self, video_path):
-        """Длительность видеофайла в секундах (с кэшем по файлу)"""
+        """Длительность видеофайла в секундах (с кэшем по файлу).
+        Файла нет на диске - 0 без вызова ffprobe и без кэша (флешку
+        могут подключить позже)."""
+        if not video_path or not os.path.isfile(video_path):
+            return 0.0
         if video_path not in self._file_duration_cache:
             try:
                 d = float(subprocess.check_output(
@@ -1483,6 +1487,8 @@ class FreestyleParserApp:
         Без слоумо - потоковое копирование: размер = битрейт * длительность.
         Слоумо - перекодирование x264 crf18: по замеру на реальном 4K-исходнике
         выход получается ~в 3 раза меньше битрейта камеры (эмпирический /3)."""
+        if not video_path or not os.path.isfile(video_path):
+            return 0
         slowmo = self._ui_slowmo_factor()
         try:
             size = os.path.getsize(video_path)
@@ -6500,6 +6506,9 @@ class FreestyleParserApp:
         return self.show_canvas_with_roi(canvas_path)
 
     def create_canvas_from_video(self, video_path):
+        if not video_path or not os.path.isfile(video_path):
+            # исходника нет на диске - кадр не взять, остаётся canvas.jpg папки
+            return
         if os.path.exists(self.output_folder):
             work_folder = self.output_folder
         else:

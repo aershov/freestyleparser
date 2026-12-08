@@ -1130,6 +1130,7 @@ class FreestyleParserApp:
         self.entry_output.delete(0, tk.END)
         self.entry_output.insert(0, os.path.basename(folder))
         self.entry_output.config(state='readonly')
+        self._refresh_recent_folders()
         self._save_settings()
         self.on_output_folder_changed()
         self.log(log_message or i18n.tr("Рабочая папка: {folder}", folder=folder))
@@ -1161,6 +1162,40 @@ class FreestyleParserApp:
             return
         folder = os.path.expanduser(f"~/Desktop/FreestyleParser/{d.isoformat()}")
         self._set_output_folder(folder, i18n.tr("Рабочая папка дня: {folder}", folder=folder))
+
+    def _list_base_folders(self):
+        """Подпапки ~/Desktop/FreestyleParser для выпадающего списка:
+        папки дней (YYYY-MM-DD...) - от новых к старым, прочие - после
+        них по алфавиту. Скрытые (.xxx) пропускаются."""
+        base = os.path.expanduser("~/Desktop/FreestyleParser")
+        try:
+            names = [n for n in os.listdir(base)
+                     if not n.startswith('.') and os.path.isdir(os.path.join(base, n))]
+        except OSError:
+            return []
+        dated = sorted((n for n in names if re.match(r'\d{4}-\d{2}-\d{2}', n)), reverse=True)
+        other = sorted((n for n in names if n not in dated), key=str.lower)
+        return dated + other
+
+    def _refresh_recent_folders(self):
+        """Обновляет значения списка папок (при открытии списка - чтобы
+        видеть только что созданные папки) и показывает текущую папку."""
+        if not hasattr(self, 'recent_folders_combo'):
+            return
+        self.recent_folders_combo['values'] = self._list_base_folders()
+        base = os.path.expanduser("~/Desktop/FreestyleParser")
+        cur = os.path.normpath(self.output_folder)
+        self.recent_folders_var.set(
+            os.path.basename(cur) if os.path.dirname(cur) == os.path.normpath(base) else '')
+
+    def _on_recent_folder_selected(self, event=None):
+        name = self.recent_folders_var.get()
+        if not name:
+            return
+        folder = os.path.join(os.path.expanduser("~/Desktop/FreestyleParser"), name)
+        if os.path.normpath(folder) == os.path.normpath(self.output_folder):
+            return
+        self._set_output_folder(folder, i18n.tr("Рабочая папка из списка: {folder}", folder=folder))
 
     def _dates_with_attempts(self):
         """Дни (для календаря), за которые есть папки дня:
@@ -3227,6 +3262,23 @@ class FreestyleParserApp:
         self.button_change_output.pack(side=tk.LEFT, padx=2)
         self._attach_tooltip(self.button_change_output,
                              i18n.tr("Выбрать произвольную рабочую папку"))
+
+        # Быстрый выбор существующей папки из ~/Desktop/FreestyleParser
+        # (удобно найти тренировку месячной давности без листания календаря)
+        recent_row = tk.Frame(files_right)
+        recent_row.pack(fill=tk.X, padx=5, pady=(0, 2))
+        self.label_recent_folders = tk.Label(recent_row, text=i18n.tr("Папки:"))
+        self.label_recent_folders.pack(side=tk.LEFT)
+        self.recent_folders_var = tk.StringVar()
+        self.recent_folders_combo = ttk.Combobox(
+            recent_row, textvariable=self.recent_folders_var, state='readonly',
+            width=12, postcommand=self._refresh_recent_folders)
+        self.recent_folders_combo.pack(side=tk.LEFT, padx=(5, 0), fill=tk.X, expand=True)
+        self.recent_folders_combo.bind('<<ComboboxSelected>>', self._on_recent_folder_selected)
+        self._attach_tooltip(self.recent_folders_combo,
+                             i18n.tr("Список папок в FreestyleParser на рабочем столе,\n"
+                                     "новые сверху. Выбор - сразу открыть папку."))
+        self._refresh_recent_folders()
 
         # Индикатор состояния рабочей папки
         self.folder_status_label = tk.Label(files_right, text="", anchor=tk.W)

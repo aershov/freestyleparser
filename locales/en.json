@@ -470,7 +470,7 @@
   "  [perf] сэмпл @{t:.1f}с: ожидание {dt:.1f}с (зона={zone})": "  [perf] sample @{t:.1f}s: wait {dt:.1f}s (zone={zone})",
   "Не удалось записать превью {file}": "Failed to write thumbnail {file}",
   "Не удалось снять превью {file} из исходника - беру кадр из клипа": "Failed to grab thumbnail {file} from the source video - using a frame from the clip",
-  "Папки:": "Folders:",
+  "Папок пока нет": "No folders yet",
   "Список папок в FreestyleParser на рабочем столе,\nновые сверху. Выбор - сразу открыть папку.": "Folders in FreestyleParser on the Desktop,\nnewest first. Pick one to open it right away.",
   "Рабочая папка из списка: {folder}": "Working folder from the list: {folder}",
   "[{i}/{n}] {file}: файла нет на диске - пропускаю": "[{i}/{n}] {file}: file not found on disk - skipping",

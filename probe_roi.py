@@ -4,7 +4,6 @@
 персон/лодок с rel (доля bbox внутри ROI-прямоугольника).
 """
 import sys
-import numpy as np
 import cv2
 from ultralytics import YOLO
 

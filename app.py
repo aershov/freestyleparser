@@ -1,7 +1,7 @@
 import numpy as np
 import tkinter as tk
 import calendar
-from tkinter import ttk, filedialog, messagebox, simpledialog
+from tkinter import ttk, filedialog, messagebox
 import tkinter.font as tkfont
 import cv2
 from PIL import Image, ImageTk
@@ -15,7 +15,6 @@ import logging
 import re
 import shutil
 from utils import *
-import athlete_attribution
 from athlete_attribution import AthleteAttribution
 import time
 import i18n
@@ -685,7 +684,6 @@ class FreestyleParserApp:
     def _log_source_diagnostics(self, video_path):
         """Диагностика исходника в лог: разрешение, fps, кодек, длительность,
         размер, GOP (кадров между I-кадрами) — влияет на скорость скана."""
-        name = os.path.basename(video_path)
         try:
             r = subprocess.run(
                 [get_ffprobe_path(), '-v', 'error', '-select_streams', 'v:0',
@@ -768,8 +766,6 @@ class FreestyleParserApp:
         ffmpeg = get_ffmpeg_path()
         try:
             cap = open_capture(src)
-            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             cap.release()
             cmd = [ffmpeg, '-hide_banner', '-nostdin', '-skip_frame', 'nokey',
                    '-i', src, '-t', str(probe_sec),
@@ -1338,10 +1334,6 @@ class FreestyleParserApp:
             except ValueError:
                 continue
         return dates
-
-    def on_filter_change(self, event):
-        """Обработчик изменения фильтра"""
-        self.need_update_attempts = True  # Устанавливаем флаг обновления
 
     @property
     def canvas_width(self):
@@ -1936,8 +1928,6 @@ class FreestyleParserApp:
         try:
             import attempts_v2
             roi_bbox = self._roi_bbox_percentages()
-            start_pad = float(self.processing_params.get('attempt_start_padding', 2))
-            end_pad = float(self.processing_params.get('attempt_end_padding', 0.5))
             factor = self._active_slowmo_factor
             for file_index, video_path in enumerate(self.selected_files):
                 if not self.processing:
@@ -1999,7 +1989,6 @@ class FreestyleParserApp:
         Возвращает should_continue."""
         if not self.processing:
             return False
-        start_pad = float(self.processing_params.get('attempt_start_padding', 2))
         # thumb: кадр, где атлет ближе всего к центру ROI (для плитки панели)
         thumb_t = r.get('thumb_t') or r['start']
         with self._live_lock:
@@ -2726,7 +2715,6 @@ class FreestyleParserApp:
         кейфрейм-детектора скана, прямой remux с preroll/padding. Отдельной
         точной стадии больше нет - детектор один, границы уже точные."""
         t0 = time.time()
-        stopped = False
         try:
             start_pad = float(self.processing_params.get('attempt_start_padding', 2))
             end_pad = float(self.processing_params.get('attempt_end_padding', 0.5))
@@ -2746,7 +2734,6 @@ class FreestyleParserApp:
             from splitter import AttemptInfo
             for i, (kind, it) in enumerate(items):
                 if not self.processing:
-                    stopped = True
                     remaining = total - i
                     self.log(i18n.tr("Нарезка остановлена: обработано {done} из {total}, "
                                      "осталось {remaining}. Повторный запуск "
@@ -3665,7 +3652,7 @@ class FreestyleParserApp:
 
         self._attempts_win = self.attempts_canvas.create_window(
             (0, 0), window=self.attempts_scrollable_frame, anchor="nw")
-        self.attempts_canvas.configure(yscrollcommand=self.attempts_scrollbar.set)
+        self.attempts_canvas.configure(yscrollcommand=self._on_attempts_yscroll)
         # динамическое число колонок: пересчёт по ширине канваса
         # (ресайз окна, таскание sash, скрытие/показ атлетов - всё
         # приходит сюда как <Configure>)
@@ -4238,8 +4225,10 @@ class FreestyleParserApp:
         перерисовка сетки не ресайзит 4K-jpg заново; отсутствующие превью
         генерируются в фоне (ffmpeg-сик по большому MTS - секунды, нельзя
         на UI-потоке, иначе окно «зависает»)."""
-        # сохраняем позицию скролла, чтобы перерисовка её не сбрасывала
-        scroll_pos = self.attempts_canvas.yview()
+        # видимая область (пиксели канвы): плитки рисуются до её низа с
+        # запасом, позиция прокрутки при перерисовке сохраняется
+        top_px = self.attempts_canvas.canvasy(0)
+        view_h = self.attempts_canvas.winfo_height()
         # колонки по фактической ширине канваса (не ждём события resize)
         if self.attempts_canvas.winfo_width() > 1:
             self._attempts_cols_current = self._attempts_cols()
@@ -4275,120 +4264,29 @@ class FreestyleParserApp:
             threading.Thread(target=self._generate_missing_thumbs,
                              args=(list(missing),), daemon=True).start()
 
-        # Создаем сетку для превью
-        row = 0
-        col = 0
+        # Сетка плиток. BooleanVar'ы и рейтинги заводим на все попытки
+        # сразу (навигация плеера, «выбрать все» работают до конца
+        # отрисовки), а виджеты - только до видимой области с запасом,
+        # остальные по мере прокрутки (_start_tile_render): окно не
+        # замирает на секунды при открытии дня с сотнями попыток.
         max_cols = self._attempts_cols_current
+        row, col = divmod(len(attempts), max_cols)  # позиция после сетки
+        for attempt in attempts:
+            self.attempt_checkboxes[attempt] = tk.BooleanVar(
+                value=attempt in self.selected_attempts)
+            if attempt not in self.attempt_ratings:
+                self.attempt_ratings[attempt] = {'up': False, 'down': False}
 
-        # вероятности атрибуции - один расчёт на всё обновление сетки
-        sims_cache = {}
+        # контекст атрибуции - один раз на обновление; похожести считаются
+        # лениво при создании плитки
         try:
             store = self._load_profile_store()
-            banks = self._athlete_banks(store)
-            for a in attempts:
-                if a in store and banks:
-                    sims_cache[a] = sorted(
-                        ((ath, self._attempt_athlete_sim(store[a], b)[0])
-                         for ath, b in banks.items()), key=lambda kv: -kv[1])
+            banks = self._athlete_banks(store) if store else {}
         except Exception:
-            sims_cache = {}
-
-        for attempt in attempts:
-            # Создаем фрейм для превью
-            frame = tk.Frame(self.attempts_scrollable_frame)
-            frame.grid(row=row, column=col, padx=5, pady=5)
-
-            # Создаем превью
-            thumbnail_path = os.path.join(self.output_folder, f"{os.path.splitext(attempt)[0]}.jpg")
-            if not os.path.exists(thumbnail_path):
-                try:
-                    self.generate_thumbnail(attempt, thumbnail_path)
-                except Exception as e:
-                    self.log(i18n.tr("Ошибка превью {attempt}: {err}", attempt=attempt, err=e))
-
-            photo = None
-            if os.path.exists(thumbnail_path):
-                try:
-                    photo = self._thumb_photo(thumbnail_path)
-                except Exception:
-                    photo = None
-            try:
-
-                # Создаем метку с изображением
-                label = tk.Label(frame, image=photo)
-                label.image = photo  # Сохраняем ссылку
-                label.pack()
-
-                # Создаем фрейм для имени файла и чекбокса
-                name_frame = tk.Frame(frame)
-                name_frame.pack()
-
-                # Создаем чекбокс
-                var = tk.BooleanVar(value=attempt in self.selected_attempts)
-                checkbox = tk.Checkbutton(name_frame, variable=var, 
-                                        command=lambda a=attempt, v=var: self.on_attempt_checkbox_change(a, v))
-                checkbox.pack(side=tk.LEFT, padx=(0, 5))
-                    
-                # Сохраняем ссылку на чекбокс
-                self.attempt_checkboxes[attempt] = var
-
-                # Добавляем имя файла
-                name_label = tk.Label(name_frame, text=os.path.basename(attempt))
-                name_label.pack(side=tk.LEFT)
-
-                # Добавляем кнопки рейтинга
-                rating_frame = tk.Frame(name_frame)
-                rating_frame.pack(side=tk.RIGHT, padx=(10, 0))
-
-                # Инициализируем рейтинг для попытки, если его нет
-                if attempt not in self.attempt_ratings:
-                    self.attempt_ratings[attempt] = {'up': False, 'down': False}
-
-                # Кнопка "палец вверх"
-                up_button = tk.Button(rating_frame, text="👍", width=3, height=1,
-                                   command=lambda a=attempt: self.toggle_attempt_rating(a, "up"),
-                                   font=('Arial', 9, 'normal'), bd=1)
-                up_button.pack(side=tk.LEFT, padx=1)
-                    
-                # Кнопка "палец вниз"
-                down_button = tk.Button(rating_frame, text="👎", width=3, height=1,
-                                     command=lambda a=attempt: self.toggle_attempt_rating(a, "down"),
-                                     font=('Arial', 9, 'normal'), bd=1)
-                down_button.pack(side=tk.LEFT, padx=1)
-
-                # Обновляем стиль кнопок в зависимости от текущего состояния
-                self._rating_buttons[attempt] = (up_button, down_button)
-                self.update_rating_button_style(up_button, down_button, self.attempt_ratings[attempt])
-
-                # Добавляем обработчики событий
-                label.bind('<Button-1>', lambda e, a=attempt: self.on_attempt_drag_start(e, a))
-                label.bind('<Double-Button-1>', lambda e, a=attempt: self.on_attempt_double_click(e, a))
-
-                # Статус атрибуции: подтверждено / авто / нет + быстрые действия
-                self._attempt_labels[attempt] = label
-                assigned_athlete = next((ath for ath, files in self.athlete_mapping.items()
-                                         if attempt in files), None)
-                auto = self.attempt_assignments.get(attempt)
-                srt = sims_cache.get(attempt, [])
-                self._build_attr_row(frame, attempt, srt)
-
-                # tooltip: кандидаты атрибуции с процентами
-                tip = self._attribution_tip(attempt, assigned_athlete, srt)
-                if tip:
-                    self._bind_tooltip(label, tip)
-                label.bind('<ButtonRelease-1>', lambda e, a=attempt: self.on_attempt_drag_end(e, a))
-
-                # Добавляем контекстное меню
-                label.bind('<Button-3>', lambda e, a=attempt: self.show_attempt_context_menu(e, a))
-
-            except Exception as e:
-                self.log(i18n.tr("Ошибка при создании превью для {attempt}: {err}", attempt=attempt, err=str(e)))
-
-            # Обновляем позицию для следующего превью
-            col += 1
-            if col >= max_cols:
-                col = 0
-                row += 1
+            store, banks = {}, {}
+        self._start_tile_render(attempts, max_cols, top_px, view_h,
+                                lambda a, r, c: self._make_attempt_tile(
+                                    a, r, c, store, banks))
 
         # --- Кандидаты ручного режима (ещё не нарезанные) ---
         pending = [c for c in self.candidates if c['status'] == 'pending']
@@ -4655,6 +4553,180 @@ class FreestyleParserApp:
                             fg='#888888', justify=tk.CENTER,
                             font=('Arial', 10))
             hint.grid(row=0, column=0, columnspan=max_cols, pady=30)
+
+    def _make_attempt_tile(self, attempt, row, col, store, banks):
+        """Одна плитка нарезанной попытки в сетке (row, col)."""
+        # Создаем фрейм для превью
+        frame = tk.Frame(self.attempts_scrollable_frame)
+        frame.grid(row=row, column=col, padx=5, pady=5)
+
+        # Превью: отсутствующие догенерирует фоновый поток (ffmpeg на
+        # UI-потоке подвешивал окно), плитка пока с заглушкой
+        thumbnail_path = os.path.join(self.output_folder, f"{os.path.splitext(attempt)[0]}.jpg")
+
+        photo = None
+        if os.path.exists(thumbnail_path):
+            try:
+                photo = self._thumb_photo(thumbnail_path)
+            except Exception:
+                photo = None
+        try:
+
+            # Создаем метку с изображением
+            if photo is not None:
+                label = tk.Label(frame, image=photo)
+            else:
+                label = tk.Label(frame, image=self._blank_tile_photo())
+            label.image = photo  # Сохраняем ссылку
+            label.pack()
+
+            # Создаем фрейм для имени файла и чекбокса
+            name_frame = tk.Frame(frame)
+            name_frame.pack()
+
+            # Создаем чекбокс (BooleanVar заведён на все попытки заранее)
+            var = self.attempt_checkboxes[attempt]
+            checkbox = tk.Checkbutton(name_frame, variable=var, 
+                                    command=lambda a=attempt, v=var: self.on_attempt_checkbox_change(a, v))
+            checkbox.pack(side=tk.LEFT, padx=(0, 5))
+                
+            # Добавляем имя файла
+            name_label = tk.Label(name_frame, text=os.path.basename(attempt))
+            name_label.pack(side=tk.LEFT)
+
+            # Добавляем кнопки рейтинга
+            rating_frame = tk.Frame(name_frame)
+            rating_frame.pack(side=tk.RIGHT, padx=(10, 0))
+
+            # Кнопка "палец вверх"
+            up_button = tk.Button(rating_frame, text="👍", width=3, height=1,
+                               command=lambda a=attempt: self.toggle_attempt_rating(a, "up"),
+                               font=('Arial', 9, 'normal'), bd=1)
+            up_button.pack(side=tk.LEFT, padx=1)
+                
+            # Кнопка "палец вниз"
+            down_button = tk.Button(rating_frame, text="👎", width=3, height=1,
+                                 command=lambda a=attempt: self.toggle_attempt_rating(a, "down"),
+                                 font=('Arial', 9, 'normal'), bd=1)
+            down_button.pack(side=tk.LEFT, padx=1)
+
+            # Обновляем стиль кнопок в зависимости от текущего состояния
+            self._rating_buttons[attempt] = (up_button, down_button)
+            self.update_rating_button_style(up_button, down_button, self.attempt_ratings[attempt])
+
+            # Добавляем обработчики событий
+            label.bind('<Button-1>', lambda e, a=attempt: self.on_attempt_drag_start(e, a))
+            label.bind('<Double-Button-1>', lambda e, a=attempt: self.on_attempt_double_click(e, a))
+
+            # Статус атрибуции: подтверждено / авто / нет + быстрые действия
+            self._attempt_labels[attempt] = label
+            assigned_athlete = next((ath for ath, files in self.athlete_mapping.items()
+                                     if attempt in files), None)
+            srt = self._tile_sims(attempt, store, banks)
+            self._build_attr_row(frame, attempt, srt)
+
+            # tooltip: кандидаты атрибуции с процентами
+            tip = self._attribution_tip(attempt, assigned_athlete, srt)
+            if tip:
+                self._bind_tooltip(label, tip)
+            label.bind('<ButtonRelease-1>', lambda e, a=attempt: self.on_attempt_drag_end(e, a))
+
+            # Добавляем контекстное меню
+            label.bind('<Button-3>', lambda e, a=attempt: self.show_attempt_context_menu(e, a))
+
+        except Exception as e:
+            self.log(i18n.tr("Ошибка при создании превью для {attempt}: {err}", attempt=attempt, err=str(e)))
+
+    def _tile_sims(self, attempt, store, banks):
+        """Кандидаты атрибуции плитки [(атлет, похожесть)] по убыванию."""
+        if attempt not in store or not banks:
+            return []
+        try:
+            return sorted(((ath, self._attempt_athlete_sim(store[attempt], b)[0])
+                           for ath, b in banks.items()), key=lambda kv: -kv[1])
+        except Exception:
+            return []
+
+    def _blank_tile_photo(self):
+        """Пустая картинка размера плитки: заглушка, пока превью генерируется
+        (Label с image задаёт размер в пикселях, а не в символах)."""
+        photo = getattr(self, '_blank_tile', None)
+        if photo is None:
+            photo = self._blank_tile = tk.PhotoImage(width=self.TILE_W,
+                                                     height=self.TILE_H)
+        return photo
+
+    def _start_tile_render(self, attempts, max_cols, top_px, view_h, make):
+        """Ленивая отрисовка плиток: виджеты создаются для рядов с начала
+        сетки до видимой области плюс запас в несколько экранов, остальные - по мере
+        прокрутки (_render_visible_tiles из yscrollcommand), как лента.
+        Tk на macOS тратит время пропорционально высоте внутреннего фрейма
+        канвы: сетка из сотен попыток раньше подвешивала окно на 3+ секунды
+        при открытии дня и при каждой перерисовке сетки. Ряды рисуются
+        сплошняком сверху (без «дыр»), поэтому позиция прокрутки при
+        перерисовке сохраняется."""
+        self._tiles_gen = getattr(self, '_tiles_gen', 0) + 1
+        gen = self._tiles_gen
+        self._tile_make = make
+        self._tile_pending = pending = {}
+        for i, a in enumerate(attempts):
+            pending.setdefault(i // max_cols, []).append((a, i // max_cols, i % max_cols))
+        if not attempts:
+            return
+        # высота ряда: оценка (прошлый замер или по размеру превью),
+        # точная - по уже размещённой плитке
+        self._tile_row_h = getattr(self, '_tile_row_h_last', 0) or self.TILE_H + 60
+        self._render_visible_tiles(top_px, view_h)
+
+        def measure(tries=0):
+            # winfo_height, а не update_idletasks(): сразу после уничтожения
+            # сотен старых плиток он на macOS уходит в секунды
+            if gen != self._tiles_gen or not self._winfo_exists_safe():
+                return
+            tiles = [lbl.master for lbl in self._attempt_labels.values()
+                     if lbl.winfo_exists() and lbl.master.winfo_ismapped()]
+            tile_h = tiles[0].winfo_height() if tiles else 0
+            if tile_h <= 1:
+                if tries < 50:  # геометрия ещё не посчитана - чуть позже
+                    self.root.after(20, measure, tries + 1)
+                return
+            row_h = tile_h + 10  # pady=5 сверху и снизу
+            if row_h != self._tile_row_h:
+                self._tile_row_h = self._tile_row_h_last = row_h
+                self._render_visible_tiles()
+
+        self.root.after_idle(measure)
+
+    def _render_visible_tiles(self, top_px=None, view_h=None):
+        """Дорисовывает плитки от начала сетки до низа видимой области
+        плюс запас в несколько экранов (прокрутка идёт по готовым плиткам)."""
+        self._tile_render_job = None
+        pending = getattr(self, '_tile_pending', None)
+        row_h = getattr(self, '_tile_row_h', 0)
+        if not pending or not row_h:
+            return
+        if top_px is None:
+            top_px = self.attempts_canvas.canvasy(0)
+            view_h = self.attempts_canvas.winfo_height()
+        view_h = max(view_h or 0, row_h)
+        top_px = max(0.0, top_px)
+        # гистерезис: дорисовываем, когда готового запаса меньше двух
+        # экранов, и сразу с запасом в четыре - реже и крупнее порции
+        # (у каждой порции есть фиксированная цена перекладки сетки)
+        if pending and min(pending) * row_h > top_px + 2 * view_h:
+            return
+        last_row = int((top_px + 4 * view_h) // row_h)
+        for r in sorted(r for r in pending if r <= last_row):
+            for c in pending.pop(r):
+                self._tile_make(*c)
+
+    def _on_attempts_yscroll(self, first, last):
+        """yscrollcommand канваса попыток: ползунок + дорисовка плиток,
+        попавших в видимую область (не чаще раза за цикл событий)."""
+        self.attempts_scrollbar.set(first, last)
+        if getattr(self, '_tile_pending', None) and \
+                not getattr(self, '_tile_render_job', None):
+            self._tile_render_job = self.root.after_idle(self._render_visible_tiles)
 
     def save_selected_live(self):
         """Сохранение отмеченных live-попыток (воркер: remux блокирует)"""
@@ -5869,13 +5941,23 @@ class FreestyleParserApp:
         chip = tk.Label(parent, text=self._short(current or i18n.tr('— выбрать —'), 14),
                         bg=bg, fg=fg, cursor='hand2', font=('Arial', 8),
                         padx=4, pady=1)
-        menu = tk.Menu(chip, tearoff=0, font=('Arial', 8))
-        for ch in choices:
-            menu.add_command(label=ch, command=lambda c=ch: on_pick(c))
-        chip.bind('<Button-1>', lambda e: (
-            on_open() if on_open else None,
-            menu.tk_popup(chip.winfo_rootx(),
-                          chip.winfo_rooty() + chip.winfo_height())))
+        # меню создаётся при первом клике: на плитках сетки их сотни,
+        # а tk.Menu с десятками пунктов на каждую плитку заметно тормозил
+        # открытие дня
+        menu_holder = []
+
+        def popup(_e):
+            if on_open:
+                on_open()
+            if not menu_holder:
+                menu = tk.Menu(chip, tearoff=0, font=('Arial', 8))
+                for ch in choices:
+                    menu.add_command(label=ch, command=lambda c=ch: on_pick(c))
+                menu_holder.append(menu)
+            menu_holder[0].tk_popup(chip.winfo_rootx(),
+                                    chip.winfo_rooty() + chip.winfo_height())
+
+        chip.bind('<Button-1>', popup)
         return chip
 
     def _athlete_names(self):
@@ -6163,6 +6245,9 @@ class FreestyleParserApp:
         attr_frame = self._attempt_attr_frames.get(attempt)
         label = self._attempt_labels.get(attempt)
         if not attr_frame or not attr_frame.winfo_exists():
+            if any(c[0] == attempt for cells in getattr(self, '_tile_pending', {}).values()
+                   for c in cells):
+                return  # плитка ещё не нарисована (вне экрана) - нарисуется актуальной
             self.update_attempt_thumbnails()
             return
         for w in attr_frame.winfo_children():
@@ -6648,9 +6733,6 @@ class FreestyleParserApp:
         # Реализация обновления позиции окна перетаскивания
         pass
 
-    def show_attempt_context_menu(self, event, attempt):
-        # Реализация контекстного меню для попытки
-        pass
 
 
 

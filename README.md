@@ -127,4 +127,19 @@ pip install -r requirements.txt
 python app.py
 ```
 
+Проверки (те же гоняет CI до сборки, шаг `checks`):
+```bash
+pip install -r requirements-dev.txt
+python tools/check_locales.py   # связка переводов ru/en
+ruff check .                    # дубли методов, неопределённые имена, мёртвые импорты
+pytest -q                       # чистые функции + чтение файлов дня старых форматов
+```
+Тесты в `tests/test_day_files.py` держат совместимость `processing.yaml`,
+`ratings.yaml`, `mapping.yaml` и профилей попыток: старые папки дня должны
+открываться после любых правок. Поменяли формат файла дня - добавьте туда
+фикстуру прежнего формата.
+
+Checks (CI runs the same before building): `pip install -r requirements-dev.txt`,
+then `python tools/check_locales.py`, `ruff check .`, `pytest -q`.
+
 `process_attempts_simple.py` — легаси-скрипт.

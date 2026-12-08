@@ -152,6 +152,7 @@ class AthleteAttribution:
         self.segment_profiles = {}     # {key: {'vest', 'boat'}} профили сегментов
         self._assignments_lock = threading.Lock()
         self._registry_cache = None    # глобальный реестр (~/.FreestyleParser)
+        self._registry_banks_cache = None  # нормированные банки реестра
         self._base_banks_cache = None  # базовые банки (read-only, кеш сессии)
 
     # === Профили попыток дня ===
@@ -161,9 +162,13 @@ class AthleteAttribution:
         store_file = os.path.join(self._app.output_folder, 'attempt_profiles.npz')
         if not os.path.exists(store_file):
             return {}
-        d = np.load(store_file, allow_pickle=True)
-        return {str(n): {'vest': d['vest'][i], 'boat': d['boat'][i]}
-                for i, n in enumerate(d['names'])}
+        # массивы читаем по одному разу: d['vest'] у NpzFile - это
+        # распаковка всего массива из zip при КАЖДОМ обращении (на день
+        # с 260 попытками это было ~0.3с на каждую перерисовку сетки)
+        with np.load(store_file, allow_pickle=True) as d:
+            names, vest, boat = d['names'], d['vest'], d['boat']
+        return {str(n): {'vest': vest[i], 'boat': boat[i]}
+                for i, n in enumerate(names)}
 
     def save_profile_store(self, store):
         store_file = os.path.join(self._app.output_folder, 'attempt_profiles.npz')
@@ -213,6 +218,7 @@ class AthleteAttribution:
             elif os.path.exists(f):
                 os.remove(f)
             self._registry_cache = reg
+            self._registry_banks_cache = None
         except Exception as e:
             self._app.log(f"Ошибка сохранения реестра атлетов: {e}", logging.ERROR)
 
@@ -234,7 +240,12 @@ class AthleteAttribution:
     def registry_banks(self):
         """Банки из реестра: СЫРЫЕ сэмплы по атлетам (списки векторов).
         Усреднение не делаем: сэмплы разных скинов (лето/зима, куртки)
-        в среднем не совпадут ни с чем - сравнение идёт max по сэмплам."""
+        в среднем не совпадут ни с чем - сравнение идёт max по сэмплам.
+        Кешируется до сохранения реестра: вызывается на каждую плитку
+        (список имён в селекторе атлета), нормировка всех сэмплов на
+        каждый вызов стоила ~0.2с на открытие дня."""
+        if self._registry_banks_cache is not None:
+            return self._registry_banks_cache
         banks = {}
         for name, s in self.load_registry().items():
             if not s['vest']:
@@ -242,6 +253,7 @@ class AthleteAttribution:
             banks[name] = {
                 'vest': [v / max(np.linalg.norm(v), 1e-9) for v in s['vest']],
                 'boat': [b / max(b.sum(), 1e-9) for b in s['boat']]}
+        self._registry_banks_cache = banks
         return banks
 
     # === Сегменты скана атлетов (без нарезки) ===

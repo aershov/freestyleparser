@@ -1,0 +1,5 @@
+# Проверки (шаг checks в .github/workflows/build.yml и локально):
+#   pip install -r requirements-dev.txt
+#   ruff check .  &&  pytest -q
+ruff==0.17.6
+pytest==9.2.0

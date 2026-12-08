@@ -1,6 +1,5 @@
 import cv2
 import os
-import numpy as np
 from ultralytics import YOLO
 import argparse
 from pathlib import Path
@@ -141,7 +140,7 @@ def process_video(video_path, output_dir, model, time_limit=None, total_duration
     frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
     # Выводим информацию о видео
-    safe_print(f"\nVideo information:")
+    safe_print("\nVideo information:")
     safe_print(f"Resolution: {frame_width}x{frame_height}")
     safe_print(f"FPS: {fps:.2f}")
     safe_print(f"Total frames: {frame_count}")

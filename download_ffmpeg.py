@@ -4,7 +4,6 @@ import requests
 import zipfile
 import tarfile
 import shutil
-import subprocess
 
 def download_file(url, filename):
     """Скачивает файл по URL"""

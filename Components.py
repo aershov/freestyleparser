@@ -1,9 +1,7 @@
 import tkinter as tk
-from tkinter import ttk, messagebox
-import cv2
+from tkinter import messagebox
 import i18n
 import os
-import yaml
 
 
 class DraggableAttemptFrame(tk.Frame):

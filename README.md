@@ -127,7 +127,9 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Проверки (те же гоняет CI до сборки, шаг `checks`):
+Проверки (те же гоняет CI на каждом PR, джоб `checks`; полные сборки
+на PR идут только при изменениях упаковки или с меткой `full-build`,
+zip/установщик/DMG и релиз - по тегу):
 ```bash
 pip install -r requirements-dev.txt
 python tools/check_locales.py   # связка переводов ru/en

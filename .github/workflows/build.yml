@@ -1,13 +1,20 @@
 name: Build Windows EXE & Linux binary & macOS DMG
 
+# Что и когда гоняется:
+# - PR и пуш в main: только checks (локали + ruff + pytest, ~20 с).
+# - Сборки с проверками бандла (ffmpeg-стрим, смоук, tkinter) - на PR,
+#   только если меняется упаковка (см. джоб changes), или с меткой
+#   full-build на PR.
+# - Тег v* и ручной запуск: всё, включая zip/установщик/DMG, артефакты
+#   и релиз (релиз - только по тегу).
 on:
   push:
     branches: [main]
     tags: ['v*']
-  # Сборка на PR в main: зелёный билд - валидация до мержа.
-  # Релиз (softprops) гейтится тегом, на PR не создаётся.
   pull_request:
     branches: [main]
+    # labeled - чтобы метка full-build сразу запускала сборки
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 # Новый пуш в ветку PR отменяет предыдущий прогон (main/теги не трогаем)
@@ -47,19 +54,50 @@ jobs:
       - name: Tests (pytest)
         run: pytest -q
 
+  # Нужны ли сборки. На PR - только если тронута упаковка: зависимости,
+  # build.py, ffmpeg, установщик, скрипты проверок бандла, сам workflow.
+  # Обычные правки кода бандл не ломают; если всё же сломают (новый
+  # сторонний импорт без requirements.txt) - поймает сборка по тегу.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          build=false
+          if [ "$REF_TYPE" = tag ] || [ "$EVENT" = workflow_dispatch ]; then
+            build=true
+          elif [ "$EVENT" = pull_request ]; then
+            case ",$LABELS," in *,full-build,*) build=true ;; esac
+            changed="$(git diff --name-only "$BASE...$HEAD")"
+            echo "$changed"
+            if echo "$changed" | grep -qE '^(requirements\.txt|build\.py|download_ffmpeg\.py|installer/|tools/|bin/|\.github/workflows/|icon\.)'; then
+              build=true
+            fi
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+
   build:
-    needs: checks
+    needs: [checks, changes]
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-latest
     env:
       # Консоль раннера в cp1252 - русские print()'ы скриптов падают с UnicodeEncodeError
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
-
-      # Связка tr-ключей <-> locales/en.json: нет перевода / мёртвый ключ /
-      # несовпадение плейсхолдеров - сборка падает до упаковки exe
-      - name: Check locales
-        run: python tools/check_locales.py
 
       - uses: actions/setup-python@v5
         with:
@@ -91,10 +129,14 @@ jobs:
       - name: Smoke-test bundle
         run: python tools/smoke_test.py --bundle dist/FreestyleParser
 
+      # Упаковка для раздачи - только тег / ручной запуск: на PR она
+      # ничего не проверяет (смоук бандла уже прошёл выше)
       - name: Zip dist (onedir)
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: Compress-Archive -Path dist/FreestyleParser -DestinationPath dist/FreestyleParser-windows-x64.zip -Force
 
       - name: Build installer (Inno Setup)
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
@@ -103,6 +145,7 @@ jobs:
           & $iscc installer/freestyleparser.iss /DAppVersion=$tag
 
       - name: Upload artifact
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: FreestyleParser-windows-x64
@@ -120,15 +163,13 @@ jobs:
             tools/win-diagnostic.ps1
 
   build-linux:
-    needs: checks
+    needs: [checks, changes]
+    if: needs.changes.outputs.build == 'true'
     # 22.04, а не latest (24.04): бинарь собранный на glibc 2.39 не запустится
     # на Ubuntu 22.04; собранный на 2.35 работает и на 22.04, и на 24.04+
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check locales
-        run: python tools/check_locales.py
 
       - uses: actions/setup-python@v5
         with:
@@ -169,6 +210,7 @@ jobs:
         run: python tools/smoke_test.py
 
       - name: Upload artifact
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: FreestyleParser-linux-x64
@@ -187,7 +229,8 @@ jobs:
           files: dist/FreestyleParser-linux-x64
 
   build-macos:
-    needs: checks
+    needs: [checks, changes]
+    if: needs.changes.outputs.build == 'true'
     # Homebrew-питон с Tcl/Tk 9: инсталляторы python.org (actions/setup-python)
     # бандлят Tk 8.6, а код рассчитан на Tk 9 (<TouchpadScroll> и т.п.);
     # локальная dev-сборка - тоже brew python 3.13 + Tk 9.0
@@ -211,9 +254,6 @@ jobs:
           # проверяем именно venv-питон, из которого пойдёт PyInstaller;
           # GITHUB_PATH на текущий шаг ещё не действует - python тут другой
           env/bin/python -c "import sys, tkinter; print(sys.executable); assert tkinter.TkVersion >= 9.0, tkinter.TkVersion; print('Tk OK:', tkinter.TkVersion)"
-
-      - name: Check locales
-        run: python tools/check_locales.py
 
       - name: Install dependencies
         run: |
@@ -243,6 +283,7 @@ jobs:
         run: python tools/smoke_test.py --bundle dist/FreestyleParser.app/Contents/MacOS/FreestyleParser
 
       - name: Build DMG
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: |
           hdiutil create -volname FreestyleParser \
             -srcfolder dist/FreestyleParser.app \
@@ -250,6 +291,7 @@ jobs:
             dist/FreestyleParser-macos-arm64.dmg
 
       - name: Upload artifact
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: FreestyleParser-macos-arm64

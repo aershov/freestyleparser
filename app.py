@@ -1424,18 +1424,6 @@ class FreestyleParserApp:
         """Нарезает одну попытку (jpg + mp4 + запись в журнал).
         Вызывается из фонового потока нарезки (очередь), детекция не ждёт диск.
         Возвращает True при успехе (тогда точка продолжения сдвигается)."""
-        thumb_file = os.path.join(self.output_folder, f"{attempt.number:04d}.jpg")
-        if not imwrite_unicode(thumb_file, attempt.best_frame):
-            # imwrite_unicode молча возвращает False - без этого лога
-            # пропажа превью остаётся незамеченной до перезапуска
-            self.log(i18n.tr("Не удалось записать превью {file} (cv2.imencode) - "
-                             "будет догенерировано из клипа",
-                             file=os.path.basename(thumb_file)), logging.WARNING)
-            try:
-                self.generate_thumbnail(output_file, thumb_file, self.roi)
-            except Exception as e:
-                self.log(i18n.tr("Ошибка превью {attempt}: {err}", attempt=attempt.number, err=e),
-                         logging.ERROR)
         output_file = os.path.join(self.output_folder, f"{attempt.number:04d}.mp4")
         duration = attempt.end - attempt.start
         if duration <= 0:
@@ -1465,6 +1453,15 @@ class FreestyleParserApp:
             return False
         self.log(i18n.tr("  [perf] нарезка {n:04d} ({d:.0f}с): {dt:.1f}с",
                          n=attempt.number, d=duration, dt=time.time() - _t_cut))
+        # превью - после нарезки: номер попытки к этому моменту окончательный
+        # (мог смениться выше), а при сбое есть клип для догенерации
+        thumb_file = os.path.join(self.output_folder, f"{attempt.number:04d}.jpg")
+        if not self._save_attempt_still(attempt.source_video, thumb_file,
+                                        self._still_time(attempt), slowmo):
+            self.log(i18n.tr("Не удалось снять превью {file} из исходника - "
+                             "беру кадр из клипа",
+                             file=os.path.basename(thumb_file)), logging.WARNING)
+            self.generate_thumbnail(output_file, thumb_file)
         self._record_attempt(attempt)
 
         self.need_update_attempts = True
@@ -1736,26 +1733,15 @@ class FreestyleParserApp:
                   'file': attempt.source_video,
                   'start': float(attempt.start),
                   'end': float(attempt.end),
-                  'thumb_t': float(attempt.start),
+                  'thumb_t': self._still_time(attempt),
                   'thumb': None,
                   'saved': False}
             thumb_path = os.path.join(self.output_folder, f"live_{num:04d}.jpg")
             la['thumb'] = thumb_path
             self.live_attempts.append(la)
-        frame = getattr(attempt, 'best_frame', None)
-        if frame is None:
-            src = open_capture(attempt.source_video)
-            src.set(cv2.CAP_PROP_POS_MSEC, float(attempt.start) * factor * 1000)
-            ok, frame = src.read()
-            src.release()
-            if not ok:
-                frame = np.zeros((360, 640, 3), np.uint8)
-        if frame is not None:
-            try:
-                imwrite_unicode(thumb_path, frame)
-            except Exception as e:
-                self.log(i18n.tr("Не удалось записать превью {file}: {err}", file=thumb_path, err=e), logging.WARNING)
-                la['thumb'] = None
+        if not self._save_attempt_still(attempt.source_video, thumb_path,
+                                        la['thumb_t'], factor):
+            la['thumb'] = None
         self.need_update_attempts = True
         self.log(i18n.tr("  Попытка {attempt}: {file} "
                          "{start:.1f}с..{end:.1f}с (грубый скан, не сохранена)",
@@ -1836,14 +1822,8 @@ class FreestyleParserApp:
         if not self.processing:
             return False
         start_pad = float(self.processing_params.get('attempt_start_padding', 2))
-        thumb_t = r.get('thumb_t') or r['start']
         # thumb: кадр, где атлет ближе всего к центру ROI (для плитки панели)
-        src = open_capture(src_path)
-        src.set(cv2.CAP_PROP_POS_MSEC, thumb_t * factor * 1000)
-        ok, best_frame = src.read()
-        src.release()
-        if not ok:
-            best_frame = np.zeros((360, 640, 3), np.uint8)
+        thumb_t = r.get('thumb_t') or r['start']
         with self._live_lock:
             num = self._live_next_num
             self._live_next_num += 1
@@ -1857,7 +1837,8 @@ class FreestyleParserApp:
                 'saved': False,
             }
             self.live_attempts.append(la)
-        imwrite_unicode(la['thumb'], best_frame)
+        if not self._save_attempt_still(src_path, la['thumb'], thumb_t, factor):
+            la['thumb'] = None
         self.need_update_attempts = True
         self.log(i18n.tr("  Попытка {attempt}: {start:.1f}-{end:.1f}с "
                          "(не сохранена, смотрим в плеере)",
@@ -1924,12 +1905,8 @@ class FreestyleParserApp:
             if la['thumb'] and os.path.exists(la['thumb']):
                 shutil.copyfile(la['thumb'], jpg_out)
             else:
-                cap = open_capture(src)
-                cap.set(cv2.CAP_PROP_POS_MSEC, (la.get('thumb_t') or la['start']) * slowmo * 1000)
-                ok, frame = cap.read()
-                cap.release()
-                if ok:
-                    imwrite_unicode(jpg_out, frame)
+                self._save_attempt_still(src, jpg_out,
+                                         la.get('thumb_t') or la['start'], slowmo)
         except Exception as e:
             self.log(i18n.tr("Не удалось сохранить превью {file}: {err}", file=f"{num:04d}.jpg", err=e), logging.WARNING)
         la['saved'] = True
@@ -2102,20 +2079,8 @@ class FreestyleParserApp:
                     if info is None:
                         break
                     try:
-                        if info.best_frame is None:
-                            # превью: единая логика детектора - кадр, где
-                            # атлет ближе всего к центру ROI; если кадр не
-                            # передан, снимаем полный кадр по thumb_t
-                            if info.thumb_frame is not None:
-                                info.best_frame = info.thumb_frame
-                            else:
-                                src = open_capture(info.source_video)
-                                src.set(cv2.CAP_PROP_POS_MSEC,
-                                        (info.thumb_t or info.start) * self._active_slowmo_factor * 1000)
-                                ok, best_frame = src.read()
-                                src.release()
-                                info.best_frame = best_frame if ok \
-                                    else np.zeros((360, 640, 3), np.uint8)
+                        # превью снимает _cut_attempt_now: кадр исходника
+                        # на thumb_t в родном разрешении (save_still)
                         self._cut_attempt_now(info)
                     except Exception as e:
                         self.log(i18n.tr("Ошибка нарезки попытки {n}: {err}",
@@ -2150,8 +2115,7 @@ class FreestyleParserApp:
                 info = AttemptInfo(r['source'], preroll,
                                    r['end'] + end_pad, number,
                                    None, None, None, None,
-                                   thumb_t=r.get('thumb_t') or r['start'],
-                                   thumb_frame=r.get('thumb_frame'))
+                                   thumb_t=r.get('thumb_t') or r['start'])
                 cut_q.put(info)
                 self.log(i18n.tr("  Попытка {attempt}: {start:.1f}-{end:.1f}с "
                                  "(лодка {boat}°)",
@@ -2446,14 +2410,7 @@ class FreestyleParserApp:
                     return self.processing  # дубль области - пропускаем
             idx = len(self.candidates) + 1
             thumb_path = os.path.join(self.output_folder, f"cand_{idx:03d}.jpg")
-            try:
-                # единая логика превью: кадр, где атлет ближе всего к центру ROI
-                frame = attempt.thumb_frame \
-                    if attempt.thumb_frame is not None else attempt.best_frame
-                imwrite_unicode(thumb_path, frame)
-            except Exception:
-                thumb_path = None
-            self.candidates.append({
+            cand = {
                 'file': attempt.source_video,
                 'start': float(attempt.start),
                 'end': float(attempt.end),
@@ -2462,7 +2419,15 @@ class FreestyleParserApp:
                 'num': idx,
                 'selected': True,
                 'status': 'pending',
-            })
+            }
+            self.candidates.append(cand)
+        # стоп-кадр - вне лока (ffmpeg-seek по исходнику, доли секунды):
+        # единая логика превью - кадр, где атлет ближе всего к центру ROI
+        if not self._save_attempt_still(attempt.source_video, thumb_path,
+                                        self._still_time(attempt),
+                                        self._active_slowmo_factor):
+            with self._candidates_lock:
+                cand['thumbnail'] = None
         self.need_update_attempts = True
         self.log(i18n.tr("Разметка #{idx}: {file} "
                          "{start:.1f}s..{end:.1f}s", idx=idx,
@@ -2576,7 +2541,6 @@ class FreestyleParserApp:
         try:
             start_pad = float(self.processing_params.get('attempt_start_padding', 2))
             end_pad = float(self.processing_params.get('attempt_end_padding', 0.5))
-            slowmo = self._active_slowmo_factor
             # окна уже нарезанных разметок (включая прошлые запуски) - чтобы
             # не нарезать дубль
             with self._candidates_lock:
@@ -2614,18 +2578,13 @@ class FreestyleParserApp:
                                      start=start, end=end))
                     continue
                 thumb_t = float(it.get('thumb_t') or start or 0)
-                cap = open_capture(src)
-                cap.set(cv2.CAP_PROP_POS_MSEC, thumb_t * slowmo * 1000)
-                ok, frame = cap.read()
-                cap.release()
-                if not ok:
-                    frame = np.zeros((360, 640, 3), np.uint8)
                 self.log(i18n.tr("[{i}/{total}, осталось {left}] Нарезка "
                                  "{file} {start:.1f}s..{end:.1f}s",
                                  i=i + 1, total=total, left=total - i - 1,
                                  file=os.path.basename(src), start=start, end=end))
                 info = AttemptInfo(src, max(0.0, start - start_pad),
-                                   end + end_pad, number, frame, None, None, None)
+                                   end + end_pad, number, None, None, None, None,
+                                   thumb_t=thumb_t)
                 if self._cut_attempt_now(info):
                     name = f"{number:04d}.mp4"
                     cut += 1
@@ -4135,7 +4094,7 @@ class FreestyleParserApp:
             thumbnail_path = os.path.join(self.output_folder, f"{os.path.splitext(attempt)[0]}.jpg")
             if not os.path.exists(thumbnail_path):
                 try:
-                    self.generate_thumbnail(attempt, thumbnail_path, self.roi)
+                    self.generate_thumbnail(attempt, thumbnail_path)
                 except Exception as e:
                     self.log(i18n.tr("Ошибка превью {attempt}: {err}", attempt=attempt, err=e))
 
@@ -4253,9 +4212,7 @@ class FreestyleParserApp:
                 thumb = cand.get('thumbnail')
                 if thumb and os.path.exists(thumb):
                     try:
-                        image = Image.open(thumb)
-                        image = image.resize((self.TILE_W, self.TILE_H), Image.Resampling.LANCZOS)
-                        photo = ImageTk.PhotoImage(image)
+                        photo = self._fit_photo(thumb, self.TILE_W, self.TILE_H)
                         img_label = tk.Label(frame, image=photo)
                         img_label.image = photo
                         img_label.pack()
@@ -4344,9 +4301,7 @@ class FreestyleParserApp:
                 img_label = None
                 if la['thumb'] and os.path.exists(la['thumb']):
                     try:
-                        image = Image.open(la['thumb'])
-                        image = image.resize((self.TILE_W, self.TILE_H), Image.Resampling.LANCZOS)
-                        photo = ImageTk.PhotoImage(image)
+                        photo = self._fit_photo(la['thumb'], self.TILE_W, self.TILE_H)
                         img_label = tk.Label(frame, image=photo)
                         img_label.image = photo
                         img_label.pack()
@@ -5103,7 +5058,8 @@ class FreestyleParserApp:
             self.dragging = False
             self.end_x = event.x
             self.end_y = event.y
-            self.roi = (100 * self.start_x/ self.canvas_width, 100 * self.start_y /CANVAS_HEIGHT, 100 * self.end_x / self.canvas_width, 100* self.end_y/ CANVAS_HEIGHT)
+            self.roi = (*self._canvas_pt_to_pct(self.start_x, self.start_y),
+                        *self._canvas_pt_to_pct(self.end_x, self.end_y))
             self.canvas.create_rectangle(self.start_x, self.start_y, self.end_x, self.end_y, outline="red", tags="roi_rectangle")
 
     def _roi_undo_point(self, event=None):
@@ -5136,7 +5092,7 @@ class FreestyleParserApp:
                                       fill="red", width=2, tags="roi_polygon")
             
             # Сохраняем ROI в процентах
-            self.roi = [[100 * x / self.canvas_width, 100 * y / CANVAS_HEIGHT] for x, y in self.roi_points]
+            self.roi = [list(self._canvas_pt_to_pct(x, y)) for x, y in self.roi_points]
             self.drawing_polygon = False
             self.log(i18n.tr("Многоугольная ROI создана с {n} точками", n=len(self.roi_points)))
 
@@ -5271,43 +5227,40 @@ class FreestyleParserApp:
             else:
                 var.set(str(self.processing_params[key]))
 
-    def extract_frame(self, video_path, output_path, seek_s=3.0,
-                      scale_w=None, scale_h=None, keyframe_only=True):
-        """Единая точка извлечения кадра видео в JPEG (ffmpeg).
+    @staticmethod
+    def _still_time(attempt):
+        """Время стоп-кадра попытки (реальные секунды): кадр, где атлет
+        ближе всего к центру ROI (thumb_t сканера), иначе начало попытки."""
+        t = getattr(attempt, 'thumb_t', None)
+        return float(t if t is not None else attempt.start)
 
-        - seek_s перед '-i': ffmpeg встаёт на ближайший кей-фрейм, поэтому
-          кадр берётся "прямо из кей-фрейма" без полного декодирования.
-        - Полный кадр по умолчанию (масштабирование делает UI); scale_w -
-          исключение для canvas ROI-редактора; scale_h - жёсткий размер
-          canvas_width:CANVAS_HEIGHT (проценты ROI завязаны на него).
-        - keyframe_only: '-skip_frame nokey' - декодируются только кей-фреймы,
-          самый быстрый путь; при сбое вызывающий код может повторить без него.
-        """
-        cmd = [get_ffmpeg_path(), '-ss', str(max(0.0, float(seek_s)))]
-        if keyframe_only:
-            cmd += ['-skip_frame', 'nokey']
-        cmd += ['-i', self.get_absolute_path(video_path),
-                '-vframes', '1', '-q:v', '2']
-        if scale_w and scale_h:
-            cmd += ['-vf', f'scale={int(scale_w)}:{int(scale_h)}']
-        elif scale_w:
-            cmd += ['-vf', f'scale={int(scale_w)}:-1']
-        cmd += ['-y', output_path]
+    def _save_attempt_still(self, video_path, out_path, t_real, slowmo=1):
+        """Стоп-кадр из исходника на t_real (реальные секунды; позиция в
+        файле = t_real * slowmo) в родном разрешении - через save_still,
+        единую точку для всех превью. Возвращает True при успехе."""
         try:
-            subprocess.run(cmd, check=True, capture_output=True, timeout=120)
-        except subprocess.CalledProcessError:
-            if float(seek_s) > 0:
-                # seek за пределы видео / нет кей-фреймов - берём первый кадр
-                fallback = [c for c in cmd]
-                fi = fallback.index('-ss')
-                fallback[fi + 1] = '0'
-                if '-skip_frame' in fallback:
-                    ki = fallback.index('-skip_frame')
-                    del fallback[ki:ki + 2]
-                subprocess.run(fallback, check=True, capture_output=True,
-                               timeout=120)
-            else:
-                raise
+            seek = float(t_real or 0.0) * (slowmo if slowmo and slowmo > 1 else 1)
+            if save_still(self.get_absolute_path(video_path), out_path, seek):
+                return True
+        except Exception as e:
+            self.log(i18n.tr("Ошибка создания скриншота {file}: {err}",
+                             file=video_path, err=e), logging.WARNING)
+            return False
+        self.log(i18n.tr("Не удалось записать превью {file}",
+                         file=os.path.basename(out_path)), logging.WARNING)
+        return False
+
+    @staticmethod
+    def _fit_photo(path, max_w, max_h):
+        """PhotoImage превью, вписанного в max_w x max_h с сохранением
+        пропорций (без растяжения: FHD/4K/вертикаль/4:3 выглядят как
+        есть). draft() - JPEG декодируется сразу с уменьшением (4K в разы
+        быстрее полного декода)."""
+        with Image.open(path) as image:
+            image.draft('RGB', (max_w, max_h))
+            image = image.convert('RGB')
+        image.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(image)
 
     def _thumb_photo(self, thumbnail_path):
         """PhotoImage плитки с кэшем (path -> mtime, фото): перерисовка сетки
@@ -5323,9 +5276,7 @@ class FreestyleParserApp:
         hit = cache.get(thumbnail_path)
         if hit and hit[0] == mtime:
             return hit[1]
-        image = Image.open(thumbnail_path)
-        image = image.resize((self.TILE_W, self.TILE_H), Image.Resampling.LANCZOS)
-        photo = ImageTk.PhotoImage(image)
+        photo = self._fit_photo(thumbnail_path, self.TILE_W, self.TILE_H)
         cache[thumbnail_path] = (mtime, photo)
         # подрезаем кэш: держим только текущие пути
         if len(cache) > 400:
@@ -5390,8 +5341,8 @@ class FreestyleParserApp:
                 continue
             try:
                 t = float(seg.get('thumb_t') or seg.get('start') or 0.0)
-                self.extract_frame(seg.get('source'), jpg,
-                                   seek_s=t * self._active_slowmo_factor)
+                self._save_attempt_still(seg.get('source'), jpg, t,
+                                         self._active_slowmo_factor)
             except Exception as e:
                 self.log(i18n.tr("Ошибка превью сегмента {key}: {err}",
                                  key=seg.get('key', '?'), err=e), logging.WARNING)
@@ -5412,7 +5363,7 @@ class FreestyleParserApp:
             thumb = os.path.join(self.output_folder,
                                  f"{os.path.splitext(a)[0]}.jpg")
             if not os.path.exists(thumb) and os.path.exists(video):
-                self.generate_thumbnail(video, thumb, self.roi)
+                self.generate_thumbnail(video, thumb)
         self._thumb_gen_running = False
         try:
             self.root.after(0, self._refresh_after_thumbs)
@@ -5430,51 +5381,11 @@ class FreestyleParserApp:
         if self._winfo_exists_safe():
             self.update_attempt_thumbnails()
 
-    def generate_thumbnail(self, video_path, output_path, roi=None):
-        """Превью попытки: полный кадр (без уменьшения, UI сам масштабирует
-        при показе) из ближайшего кей-фрейма. Для прямоугольного ROI кадр
-        обрезается по ROI в полном разрешении."""
-        temp_path = None
-        try:
-            if self._is_flat_rectangle(roi):  # Прямоугольник (x1, y1, x2, y2 в %)
-                temp_path = output_path + ".temp.jpg"
-                self.extract_frame(video_path, temp_path, seek_s=3.0)
-                import cv2
-                frame = cv2.imread(temp_path)
-                if frame is None:
-                    raise RuntimeError(i18n.tr("ffmpeg не дал кадр для {file}", file=video_path))
-                H, W = frame.shape[:2]
-                x1, y1, x2, y2 = roi
-                crop_x = int(x1 * W / 100)
-                crop_y = int(y1 * H / 100)
-                crop_w = int((x2 - x1) * W / 100)
-                crop_h = int((y2 - y1) * H / 100)
-                if crop_w <= 0 or crop_h <= 0:
-                    self.log(i18n.tr("Ошибка вырезания скриншота roi={roi}; "
-                                     "wxh={W}x{H} - сохраняю полный кадр", roi=roi, W=W, H=H))
-                else:
-                    frame = frame[crop_y:crop_y + crop_h,
-                                  crop_x:crop_x + crop_w]
-                if imwrite_unicode(output_path, frame) is False:
-                    raise RuntimeError(i18n.tr("cv2.imwrite не записал {file}", file=output_path))
-            else:
-                # Многоугольник / без ROI: полный кадр без маски (маска
-                # применяется только при обработке для детекции)
-                self.extract_frame(video_path, output_path, seek_s=3.0)
-
-            return True
-        except subprocess.CalledProcessError as e:
-            self.log(i18n.tr("Ошибка создания скриншота: {err}", err=e))
-            return False
-        except Exception as e:
-            self.log(i18n.tr("Ошибка создания скриншота {file}: {err}", file=video_path, err=e))
-            return False
-        finally:
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except OSError as e:
-                    self.log(i18n.tr("Не удалось удалить временный файл {file}: {err}", file=temp_path, err=e))
+    def generate_thumbnail(self, video_path, output_path, t_s=3.0):
+        """Превью нарезанной попытки из самого клипа (кадр на t_s, клип уже
+        в реальном времени): догенерация, если превью потерялось. Полный
+        кадр в родном разрешении (UI сам масштабирует при показе)."""
+        return self._save_attempt_still(video_path, output_path, t_s)
 
     def smart_thumbnail(self, video_path, output_path):
         """Превью попытки: кадр, где каякер ближе к центру кадра и крупнее.
@@ -5517,10 +5428,11 @@ class FreestyleParserApp:
             cap.release()
             if best is None:
                 return self.generate_thumbnail(os.path.basename(video_path),
-                                               output_path, self.roi)
-            # полный кадр FHD - как при обработке (UI сам масштабирует для показа)
-            imwrite_unicode(output_path, best[1])
-            return True
+                                               output_path)
+            # полный кадр в родном разрешении клипа - как у всех превью
+            # (UI сам масштабирует для показа)
+            return imwrite_unicode(output_path, best[1],
+                                   [cv2.IMWRITE_JPEG_QUALITY, STILL_JPEG_QUALITY])
         except Exception as e:
             self.log(f"Ошибка умного превью {video_path}: {e}", logging.ERROR)
             return False
@@ -6068,15 +5980,38 @@ class FreestyleParserApp:
         if menu.index(tk.END) is not None and menu.index(tk.END) > 0:
             menu.tk_popup(event.x_root, event.y_root)
 
-    def display_image(self, cv_image):
+    def display_image(self, image):
+        """Кадр (PIL) на канве ROI-редактора: вписан с сохранением пропорций
+        (горизонталь/вертикаль/4K - без растяжения), по центру. Прямоугольник
+        кадра на канве запоминается: проценты ROI считаются от кадра."""
         # очистка обязательна: иначе новое изображение ляжет поверх старого
         # вместе с ROI-фигурами прошлой папки (переключение дней)
         self.canvas.delete("all")
-        bgr_image = cv2.cvtColor(cv_image, cv2.COLOR_BGR2RGB)
-        image = Image.fromarray(bgr_image)
+        cw, ch = self.canvas_width, CANVAS_HEIGHT
+        k = min(cw / image.width, ch / image.height)
+        w, h = max(1, round(image.width * k)), max(1, round(image.height * k))
+        image = image.convert('RGB').resize((w, h), Image.Resampling.LANCZOS)
+        x0, y0 = (cw - w) // 2, (ch - h) // 2
+        self._canvas_img_rect = (x0, y0, w, h)
         self.photo = ImageTk.PhotoImage(image)
-        self.canvas.create_image(0, 0, image=self.photo, anchor=tk.NW)
+        self.canvas.create_image(x0, y0, image=self.photo, anchor=tk.NW)
         self.canvas.image = self.photo
+
+    def _canvas_rect(self):
+        """(x0, y0, w, h) кадра на канве ROI; до первого кадра - вся канва."""
+        return getattr(self, '_canvas_img_rect', None) or \
+            (0, 0, self.canvas_width, CANVAS_HEIGHT)
+
+    def _canvas_pt_to_pct(self, x, y):
+        """Точка канвы -> проценты кадра (клэмп в 0..100: клик по полям)."""
+        x0, y0, w, h = self._canvas_rect()
+        return (min(100.0, max(0.0, 100 * (x - x0) / w)),
+                min(100.0, max(0.0, 100 * (y - y0) / h)))
+
+    def _pct_to_canvas_pt(self, px, py):
+        """Проценты кадра -> точка канвы."""
+        x0, y0, w, h = self._canvas_rect()
+        return x0 + px * w / 100, y0 + py * h / 100
 
     def open_output_folder(self):
         folder = self.output_folder
@@ -6305,8 +6240,9 @@ class FreestyleParserApp:
         if not os.path.exists(canvas_path):
             return False
         try:
-            image = Image.open(canvas_path)
-            self.display_image(np.array(image))
+            with Image.open(canvas_path) as image:
+                image.load()
+                self.display_image(image)
         except Exception as e:
             self.log(i18n.tr("Ошибка отображения canvas: {err}", err=e))
             return False
@@ -6315,16 +6251,14 @@ class FreestyleParserApp:
             if self.roi_mode == "rectangle":
                 x1, y1, x2, y2 = self.roi
                 self.canvas.create_rectangle(
-                    x1 * self.canvas_width / 100,
-                    y1 * CANVAS_HEIGHT / 100,
-                    x2 * self.canvas_width / 100,
-                    y2 * CANVAS_HEIGHT / 100,
+                    *self._pct_to_canvas_pt(x1, y1),
+                    *self._pct_to_canvas_pt(x2, y2),
                     outline="red",
                     tags="roi_rectangle"
                 )
             elif self.roi_mode == "polygon":
                 # Конвертируем точки из процентов в пиксели
-                pixel_points = [(x * self.canvas_width / 100, y * CANVAS_HEIGHT / 100) for x, y in self.roi]
+                pixel_points = [self._pct_to_canvas_pt(x, y) for x, y in self.roi]
 
                 # Рисуем точки
                 for x, y in pixel_points:
@@ -6344,6 +6278,7 @@ class FreestyleParserApp:
         if not os.path.exists(canvas_path):
             # кадра из этой папки ещё нет - не показываем канвас прошлой папки
             self.canvas.delete("all")
+            self._canvas_img_rect = None
             return False
         return self.show_canvas_with_roi(canvas_path)
 
@@ -6370,19 +6305,13 @@ class FreestyleParserApp:
             # Берем кадр из середины видео
             seek_time = duration / 2
 
-            # Создаем canvas.jpg (кадр из середины видео, уменьшенный
-            # до ширины ROI-редактора - через общий экстрактор кадров)
-            try:
-                self.extract_frame(video_path, canvas_path,
-                                   seek_s=seek_time,
-                                   scale_w=self.canvas_width,
-                                   scale_h=CANVAS_HEIGHT,
-                                   keyframe_only=False)
-                # Показываем кадр на канве и сохранённый ROI
-                self.show_canvas_with_roi(canvas_path)
-            except subprocess.CalledProcessError as e:
-                print(f"Ошибка создания canvas.jpg (1): {e}")
+            # canvas.jpg: кадр из середины видео в родном разрешении (общий
+            # save_still); вписывает в канву с сохранением пропорций UI
+            if not save_still(video_path, canvas_path, seek_time):
+                print(f"Ошибка создания canvas.jpg (1): {video_path}")
                 return None
+            # Показываем кадр на канве и сохранённый ROI
+            self.show_canvas_with_roi(canvas_path)
             return True
         except Exception as e:
             self.log(i18n.tr("Ошибка создания canvas.jpg (2): {err}", err=e))
@@ -6477,9 +6406,7 @@ class FreestyleParserApp:
         thumbnail_path = os.path.join(self.output_folder, f"{os.path.splitext(self.drag_attempt)[0]}.jpg")
         if os.path.exists(thumbnail_path):
             try:
-                image = Image.open(thumbnail_path)
-                image = image.resize((100, 75), Image.Resampling.LANCZOS)
-                photo = ImageTk.PhotoImage(image)
+                photo = self._fit_photo(thumbnail_path, 100, 75)
                 label = tk.Label(self.drag_window, image=photo)
                 label.image = photo
                 label.pack()
@@ -6559,6 +6486,7 @@ class VideoPreviewPopup:
     и для внешнего плеера - в реальных секундах (factor - замедление записи)."""
 
     MAX_WIDTH = 960
+    MAX_HEIGHT = 720  # вертикальное видео: вписываем и по высоте
 
     @staticmethod
     def _freeze_label_width(lbl, samples):
@@ -7157,8 +7085,9 @@ class VideoPreviewPopup:
 
     def _show(self, frame):
         h, w = frame.shape[:2]
-        if w > self.MAX_WIDTH:
-            frame = cv2.resize(frame, (self.MAX_WIDTH, int(h * self.MAX_WIDTH / w)),
+        k = min(self.MAX_WIDTH / w, self.MAX_HEIGHT / h)
+        if k < 1:
+            frame = cv2.resize(frame, (max(1, int(w * k)), max(1, int(h * k))),
                                interpolation=cv2.INTER_AREA)
         photo = ImageTk.PhotoImage(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
         self.label.configure(image=photo)

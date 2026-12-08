@@ -144,7 +144,6 @@
   "Файл не найден: {file}": "File not found: {file}",
   "Текущая": "Current",
   "Добавлен новый атлет: {name}": "New athlete added: {name}",
-  "Ошибка превью {attempt}: {err}": "Thumbnail error for {attempt}: {err}",
   "Ошибка сохранения assignments: {err}": "Error saving assignments: {err}",
   "Здесь появятся попытки после обработки\nВыберите файлы, нарисуйте область интереса и нажмите «Обработать»": "Attempts will appear here after processing\nSelect files, draw the region of interest and click \"Process\"",
   "— снять": "— clear",

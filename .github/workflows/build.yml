@@ -21,7 +21,34 @@ permissions:
   contents: write
 
 jobs:
+  # Быстрые проверки до долгих сборок: связка переводов, линтер (дубли
+  # методов, неопределённые имена) и тесты (чистые функции + чтение файлов
+  # дня старых форматов). Без torch - минуты вместо десятков минут.
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-dev.txt
+          pip install numpy==2.2.6 opencv-python-headless==4.11.0.86 pillow==11.2.1 pyyaml==6.0.2
+
+      - name: Check locales
+        run: python tools/check_locales.py
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Tests (pytest)
+        run: pytest -q
+
   build:
+    needs: checks
     runs-on: windows-latest
     env:
       # Консоль раннера в cp1252 - русские print()'ы скриптов падают с UnicodeEncodeError
@@ -93,6 +120,7 @@ jobs:
             tools/win-diagnostic.ps1
 
   build-linux:
+    needs: checks
     # 22.04, а не latest (24.04): бинарь собранный на glibc 2.39 не запустится
     # на Ubuntu 22.04; собранный на 2.35 работает и на 22.04, и на 24.04+
     runs-on: ubuntu-22.04
@@ -159,6 +187,7 @@ jobs:
           files: dist/FreestyleParser-linux-x64
 
   build-macos:
+    needs: checks
     # Homebrew-питон с Tcl/Tk 9: инсталляторы python.org (actions/setup-python)
     # бандлят Tk 8.6, а код рассчитан на Tk 9 (<TouchpadScroll> и т.п.);
     # локальная dev-сборка - тоже brew python 3.13 + Tk 9.0

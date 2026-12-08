@@ -18,7 +18,6 @@ import argparse
 import i18n
 import json
 import os
-from collections import defaultdict, deque
 
 import cv2
 import numpy as np
@@ -289,7 +288,6 @@ def process_video(input_path, output, roi=None, scale=0.4, no_embed=False,
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     L, T, R, B = [int(p / 100 * d) for p, d in zip(roi, (width, height, width, height))]
-    roi_area = (R - L) * (B - T)
 
     # Сэмплирование по ключевым кадрам: декодируется только I-кадр на сэмпл
     # (вместо последовательного декодирования всех кадров H264).
@@ -401,7 +399,7 @@ def process_video(input_path, output, roi=None, scale=0.4, no_embed=False,
         small = cv2.resize(roi, None, fx=scale, fy=scale)
         results = model(small, verbose=False)
 
-        persons, boats = [], []  # persons: (tid, bbox, mask_bbox, rel)
+        persons = []  # (tid, bbox, mask_bbox, rel)
         boat_dets = []
         for r in results:
             for idx, box in enumerate(r.boxes):
@@ -462,13 +460,6 @@ def process_video(input_path, output, roi=None, scale=0.4, no_embed=False,
                 main = max(persons, key=lambda p: p['rel'])
                 main_tid = main['tid']
 
-        if trace:
-            rels = ' '.join(f"t{p['tid']}:{p['rel']:.2f}" for p in persons)
-            mc = f" main=({(main['bbox'][0]+main['bbox'][2])/2:.0f},{(main['bbox'][1]+main['bbox'][3])/2:.0f})" if main else ''
-            print(f'TRACE {time_s:7.2f}s main_tid={main_tid} '
-                  f'attempt={attempt is not None}{"+FB" if boat_present else ""} '
-                  f'persons=[{rels}]{mc}')
-
         main_present = main is not None and main['rel'] >= MAIN_MIN_REL
         boat_present = False
         if main_present:
@@ -487,6 +478,14 @@ def process_video(input_path, output, roi=None, scale=0.4, no_embed=False,
                 if d <= 0.25 and (best_d is None or d < best_d):
                     best_d = d
             boat_present = best_d is not None
+        # трассировка - после расчёта boat_present (раньше печаталась до
+        # присваивания: UnboundLocalError на первом кадре при trace=True)
+        if trace:
+            rels = ' '.join(f"t{p['tid']}:{p['rel']:.2f}" for p in persons)
+            mc = f" main=({(main['bbox'][0]+main['bbox'][2])/2:.0f},{(main['bbox'][1]+main['bbox'][3])/2:.0f})" if main else ''
+            print(f'TRACE {time_s:7.2f}s main_tid={main_tid} '
+                  f'attempt={attempt is not None}{"+FB" if boat_present else ""} '
+                  f'persons=[{rels}]{mc}')
         if main_present:
             last_present_time = time_s
             # прибытие: первое присутствие после паузы >= min_pause.
@@ -577,7 +576,7 @@ def process_video(input_path, output, roi=None, scale=0.4, no_embed=False,
         # накопление профиля главного атлета
         if attempt is not None and main is not None:
             x1, y1, x2, y2 = [int(v) for v in main['bbox']]
-            rel, mask, tid = main['rel'], main['mask'], main['tid']
+            rel, mask = main['rel'], main['mask']
             bw, bh = x2 - x1, y2 - y1
             mask_bbox = None
             if mask is not None:

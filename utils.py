@@ -9,7 +9,6 @@ import tempfile
 import cv2
 import i18n
 import numpy as np
-from collections import defaultdict
 import re
 
 # Дефолты выверены на съёмке 2026-11-01 (Открытие сезона): ловят короткие
@@ -497,7 +496,7 @@ def extract_athlete_difference(frame_bg, frame_with, bbox=None):
         return None
 
     if frame_bg.shape != frame_with.shape:
-        print(f"[WARNING] Кадры разного размера. Выравниваем...")
+        print("[WARNING] Кадры разного размера. Выравниваем...")
         frame_bg = cv2.resize(frame_bg, (frame_with.shape[1], frame_with.shape[0]))
 
     # --- Если есть BBox, создаём маску только по нему ---
@@ -557,9 +556,6 @@ def extract_athlete_difference0(frame_bg, frame_with, bbox=None):
         person_mask = np.zeros_like(mask)
         person_mask[y1:y2, x1:x2] = 255
         mask = cv2.bitwise_and(mask, mask, mask=person_mask)
-
-    # --- Шаг 4: Применяем маску к кадру ---
-    athlete_roi = cv2.bitwise_and(frame_with, frame_with, mask=mask)
 
     # --- Шаг 5: Вырезаем только область с разницей ---
     coords = cv2.findNonZero(mask)

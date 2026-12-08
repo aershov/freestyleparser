@@ -112,7 +112,7 @@ def build_app():
                 except subprocess.CalledProcessError as e:
                     print(f"Предупреждение: Не удалось подписать приложение: {e}")
         
-        print(f"Сборка завершена успешно. Результат находится в папке 'dist'")
+        print("Сборка завершена успешно. Результат находится в папке 'dist'")
         if system == 'Darwin':
             print(f"Путь к приложению: {os.path.join('dist', 'FreestyleParser.app')}")
         

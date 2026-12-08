@@ -976,6 +976,12 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     for file_index, video_file in enumerate(video_files):
         if file_index < start_file_index:
             continue
+        if not os.path.exists(video_file):
+            # исходника нет на диске (флешка не подключена) - пропускаем,
+            # остальные файлы обрабатываются
+            _log(i18n.tr("Файла нет на диске - пропускаю: {file}",
+                         file=os.path.basename(video_file)))
+            continue
         _log(f"Processing {video_file}...")
         prefetched = cap_prefetch.pop(file_index, None) if scan_mode else None
 

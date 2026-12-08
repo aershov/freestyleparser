@@ -475,5 +475,8 @@
   "Сохранение попыток": "Attempt saving",
   "  [perf] нарезка {n:04d} ({d:.0f}с): {dt:.1f}с": "  [perf] cut {n:04d} ({d:.0f}s): {dt:.1f}s",
   "  [perf] обработка сэмпла @{t:.1f}с: {dt:.1f}с": "  [perf] sample processing @{t:.1f}s: {dt:.1f}s",
-  "  [perf] сэмпл @{t:.1f}с: ожидание {dt:.1f}с (зона={zone})": "  [perf] sample @{t:.1f}s: wait {dt:.1f}s (zone={zone})"
+  "  [perf] сэмпл @{t:.1f}с: ожидание {dt:.1f}с (зона={zone})": "  [perf] sample @{t:.1f}s: wait {dt:.1f}s (zone={zone})",
+  "Папки:": "Folders:",
+  "Список папок в FreestyleParser на рабочем столе,\nновые сверху. Выбор - сразу открыть папку.": "Folders in FreestyleParser on the Desktop,\nnewest first. Pick one to open it right away.",
+  "Рабочая папка из списка: {folder}": "Working folder from the list: {folder}"
 }

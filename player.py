@@ -287,7 +287,12 @@ class VideoPreviewPopup:
         self._carry += v
         n = int(self._carry)
         self._carry -= n
-        for _ in range(max(0, n - 1)):
+        if n == 0:
+            # замедление (x0.5 и ниже): в этот тик кадр не продвигаем, иначе
+            # read() ниже всё равно берёт кадр и скорость остаётся x1
+            self._after_id = self.top.after(max(1, int(self.frame_delay)), self._tick)
+            return
+        for _ in range(n - 1):
             if not self.cap.grab():
                 self._on_end()
                 return

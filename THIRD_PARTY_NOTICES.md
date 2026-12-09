@@ -18,9 +18,7 @@ The builds call `ffmpeg` and `ffprobe` as separate programs (they are not linked
 | Platform | Build | License | Corresponding source |
 |---|---|---|---|
 | Windows x64, Linux x64 | [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), variant `gpl` (`--enable-gpl --enable-version3`), branch `master`, downloaded by [`download_ffmpeg.py`](download_ffmpeg.py) at build time | GPL-3.0-or-later | FFmpeg: <https://git.ffmpeg.org/ffmpeg.git>; build scripts and the exact library versions: <https://github.com/BtbN/FFmpeg-Builds> |
-| macOS arm64 | [eugeneware/ffmpeg-static](https://github.com/eugeneware/ffmpeg-static) release `b6.1.1` (originally built by [osxexperts.net](https://osxexperts.net/)), FFmpeg 6.1.1 | GPL-3.0-or-later (built with `--enable-gpl --enable-version3`; the build also sets `--enable-nonfree`, see the note below) | FFmpeg 6.1.1: <https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz> |
-
-> **Note on the macOS build.** The macOS ffmpeg binary was configured with `--enable-nonfree`, which FFmpeg marks as not redistributable, even though no non-free library appears in its configuration. It is planned to be replaced with a plain GPL build.
+| macOS (arm64; x64 for local builds) | Static builds by [Martin Riedl](https://ffmpeg.martin-riedl.de/), FFmpeg 9.1 (`--enable-gpl --enable-version3`), pinned by build id and SHA-256 in [`download_ffmpeg.py`](download_ffmpeg.py) | GPL-3.0-or-later | FFmpeg 9.1: <https://ffmpeg.org/releases/>; library versions: `versions.txt` next to each build on <https://ffmpeg.martin-riedl.de/> |
 
 Run `ffmpeg -version` / `ffmpeg -L` with the bundled binary to see its exact configuration and license.
 

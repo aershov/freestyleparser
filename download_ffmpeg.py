@@ -1,3 +1,4 @@
+import hashlib
 import os
 import platform
 import requests
@@ -14,6 +15,28 @@ def download_file(url, filename):
         for chunk in response.iter_content(chunk_size=8192):
             f.write(chunk)
 
+# macOS: id сборки на ffmpeg.martin-riedl.de и sha256 zip-архивов
+# (файлы *.zip.sha256 рядом с архивами на сайте)
+MACOS_FFMPEG = {
+    'arm64': ('1795207104_9.1', {
+        'ffmpeg': '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
+        'ffprobe': '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd',
+    }),
+    'amd64': ('1795212433_9.1', {
+        'ffmpeg': '35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e',
+        'ffprobe': '41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad',
+    }),
+}
+
+
+def sha256_of(filename):
+    h = hashlib.sha256()
+    with open(filename, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def download_ffmpeg():
     """Скачивает ffmpeg и ffprobe для текущей платформы"""
     system = platform.system()
@@ -24,16 +47,24 @@ def download_ffmpeg():
     os.makedirs(bin_dir, exist_ok=True)
     
     if system == 'Darwin':
-        # Статические сборки ffmpeg-static (пин за eugeneware/ffmpeg-static b6.1.1):
-        # evermeet.cx умер (getrelease -> 410, версии -> 429 Too Many Connections)
-        base = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1'
-        arch = 'arm64' if machine == 'arm64' else 'x64'
+        # Статические сборки Martin Riedl (FFmpeg 9.1, GPL v3, без
+        # --enable-nonfree). Прежняя eugeneware/ffmpeg-static b6.1.1 была
+        # собрана с --enable-nonfree - такой бинарник FFmpeg считает
+        # нераспространяемым. Сборка пиннится по id + sha256 архива.
+        arch = 'arm64' if machine == 'arm64' else 'amd64'
+        build_id, sums = MACOS_FFMPEG[arch]
+        base = f'https://ffmpeg.martin-riedl.de/download/macos/{arch}/{build_id}'
+        for name in ('ffmpeg', 'ffprobe'):
+            zip_file = f'{name}.zip'
+            download_file(f'{base}/{zip_file}', zip_file)
+            digest = sha256_of(zip_file)
+            if digest != sums[name]:
+                raise SystemExit(f'{zip_file}: sha256 {digest} != {sums[name]}')
+            with zipfile.ZipFile(zip_file, 'r') as zip_ref:
+                zip_ref.extract(name, bin_dir)
+            os.remove(zip_file)
+            os.chmod(os.path.join(bin_dir, name), 0o755)
 
-        download_file(f'{base}/ffmpeg-darwin-{arch}', os.path.join(bin_dir, 'ffmpeg'))
-        download_file(f'{base}/ffprobe-darwin-{arch}', os.path.join(bin_dir, 'ffprobe'))
-        os.chmod(os.path.join(bin_dir, 'ffmpeg'), 0o755)
-        os.chmod(os.path.join(bin_dir, 'ffprobe'), 0o755)
-        
     elif system == 'Windows':
         # Для Windows
         url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'

@@ -10,7 +10,7 @@ Many paddlers never review their rides because cutting a session into attempts t
 - **Finds attempts automatically.** A neural network (YOLO) detects the kayaker inside the zone you outlined and cuts each ride with a few seconds of approach and exit.
 - **Review and sort.** Built-in player, 👍/👎 ratings, and athletes: assign attempts to people and the app learns to recognize them.
 
-The interface is available in English and Russian (switch with 🌐 in the top-right corner). Free and open source, everything runs on your computer.
+The interface is available in English and Russian (switch with 🌐 in the top-right corner). Free and open source ([AGPL-3.0](#license)), everything runs on your computer.
 
 ## Download
 
@@ -128,7 +128,7 @@ Build a standalone app: `python build.py` (PyInstaller). See [CONTRIBUTING.md](C
 
 ## License
 
-FreestyleParser is free software: see [LICENSE](LICENSE). It bundles third-party components (Ultralytics YOLO, PyTorch, OpenCV, ffmpeg and others) under their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+FreestyleParser is free software under the [GNU AGPL-3.0](LICENSE): you may use, share and modify it for free, including commercially, as long as anyone who distributes a modified version (or offers it over a network) also publishes its source code under the same license. It bundles third-party components (Ultralytics YOLO, PyTorch, OpenCV, ffmpeg and others) under their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Feedback
 

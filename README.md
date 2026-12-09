@@ -7,6 +7,7 @@
 > - Works directly on the SD card, no copying to disk
 > - Finds attempts automatically with a neural network inside the zone you outline
 > - Built-in player, ratings and athlete sorting; English and Russian interface
+> - Free and open source under AGPL-3.0
 >
 > **Download:** [Windows (installer)](https://github.com/aershov/freestyleparser/releases/latest) · [Windows (zip)](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) · [macOS Apple Silicon](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) · [Linux x64](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64)
 >
@@ -93,7 +94,7 @@ chmod +x FreestyleParser-linux-x64
 
 ## Лицензия
 
-FreestyleParser — свободная программа, см. [LICENSE](LICENSE). Сторонние компоненты (Ultralytics YOLO, PyTorch, OpenCV, ffmpeg и др.) распространяются под своими лицензиями, список — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+FreestyleParser — свободная программа под лицензией [GNU AGPL-3.0](LICENSE): её можно бесплатно использовать, распространять и изменять, в том числе в коммерческих целях, но тот, кто распространяет изменённую версию (или даёт к ней доступ по сети), обязан опубликовать её исходный код под той же лицензией. Сторонние компоненты (Ultralytics YOLO, PyTorch, OpenCV, ffmpeg и др.) распространяются под своими лицензиями, список — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 # Интерфейс
 ## Блок «Файлы»

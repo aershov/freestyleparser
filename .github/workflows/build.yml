@@ -284,9 +284,15 @@ jobs:
 
       - name: Build DMG
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        # Рядом с приложением - ссылка на /Applications: открыл DMG и
+        # перетащил FreestyleParser.app на неё
         run: |
+          rm -rf dist/dmg-root
+          mkdir dist/dmg-root
+          ditto dist/FreestyleParser.app dist/dmg-root/FreestyleParser.app
+          ln -s /Applications dist/dmg-root/Applications
           hdiutil create -volname FreestyleParser \
-            -srcfolder dist/FreestyleParser.app \
+            -srcfolder dist/dmg-root \
             -format UDZO -ov \
             dist/FreestyleParser-macos-arm64.dmg
 

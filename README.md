@@ -40,7 +40,7 @@ FreestyleParser — это инструмент для автоматическ�
   chmod +x FreestyleParser-linux-x64
   ./FreestyleParser-linux-x64
   ```
-- **macOS** (Apple Silicon, M1 и новее): `FreestyleParser-macos-arm64.dmg` — открыть dmg и перетащить `FreestyleParser.app` в Applications.
+- **macOS** (Apple Silicon, M1 и новее): `FreestyleParser-macos-arm64.dmg` — открыть dmg и перетащить `FreestyleParser.app` на ярлык Applications рядом с ним.
 
   Приложение ad-hoc подписано, поэтому Gatekeeper при первом запуске заблокирует его. Обход:
   ```bash

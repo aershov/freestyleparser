@@ -1,0 +1,61 @@
+name: Bug report / Сообщить об ошибке
+description: Something doesn't work as expected / Что-то работает не так
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report! You can write in English or Russian.
+        Спасибо! Можно писать по-английски или по-русски.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Что произошло?
+      description: What did you do, what did you expect, what happened instead. / Что делали, что ожидали, что получилось.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / ОС
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - Linux
+        - Other / Другая
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version / Версия приложения
+      description: Shown in the window title, e.g. 1.3.24 / Видна в заголовке окна, например 1.3.24
+      placeholder: "1.3.24"
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: Camera and file format / Камера и формат файла
+      placeholder: "GoPro HERO11, .MP4, 2.7K 120 fps"
+  - type: dropdown
+    id: step
+    attributes:
+      label: At which step? / На каком шаге?
+      options:
+        - Installing or starting the app / Установка или запуск
+        - Selecting files / Выбор файлов
+        - Region of interest / Область интереса
+        - Processing / Обработка
+        - Player / Плеер
+        - Athletes / Атлеты
+        - Other / Другое
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / Лог
+      description: |
+        Attach `processing.log` from the day folder or `~/.FreestyleParser/app.log` (drag the file here), or paste the text from the Logs panel (📋 Copy all).
+        Приложите `processing.log` из папки дня или `~/.FreestyleParser/app.log` (перетащите файл сюда), или вставьте текст из панели логов (📋 Копировать всё).
+        Logs contain file and folder names: remove anything you don't want to share. / В логах есть имена файлов и папок — уберите то, чем не хотите делиться.

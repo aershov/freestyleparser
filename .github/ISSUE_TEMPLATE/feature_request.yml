@@ -1,0 +1,19 @@
+name: Feature request / Предложение
+description: An idea to make the app better / Идея, как сделать приложение лучше
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? / Какую задачу хотите решить?
+      description: Describe the situation on the water or at the computer. / Опишите ситуацию на воде или за компьютером.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could the app help? / Как приложение могло бы помочь?
+  - type: input
+    id: camera
+    attributes:
+      label: Camera and format (if relevant) / Камера и формат (если важно)

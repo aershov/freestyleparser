@@ -154,7 +154,14 @@ class VideoPreviewPopup:
         ctrl = tk.Frame(self.top)
         ctrl.pack(fill=tk.X)
         self.loop_var = tk.BooleanVar(value=False)
-        self.auto_next_var = tk.BooleanVar(value=False)
+        # «Продолжать просмотр» запоминается глобально (settings.yaml, ui.*)
+        ui = app.settings.setdefault('ui', {})
+        self.auto_next_var = tk.BooleanVar(value=bool(ui.get('player_auto_next', False)))
+
+        def _save_auto_next(*_):
+            ui['player_auto_next'] = bool(self.auto_next_var.get())
+            app._save_settings()
+        self.auto_next_var.trace_add('write', _save_auto_next)
         tk.Checkbutton(ctrl, text=i18n.tr("Повтор"), variable=self.loop_var).pack(side=tk.LEFT, padx=4)
         self._next_key = app.next_attempt_after(self.athlete_key) \
             if self.athlete_key else None

@@ -546,10 +546,24 @@ class AttemptsGridMixin:
 
     # === Экспорт ===
 
+    def _warn_if_busy(self):
+        """Идёт обработка или другая фоновая задача (общий флаг processing):
+        показывает предупреждение и возвращает True. Экспорт/удаление/
+        регенерация превью в это время недопустимы: их воркер в конце
+        сбрасывает processing (останавливая идущий прогон), а удаление
+        сбрасывает точку продолжения."""
+        if self.processing:
+            messagebox.showinfo(i18n.tr("Информация"),
+                                i18n.tr("Идёт обработка - дождитесь завершения."))
+            return True
+        return False
+
     def export_selected_attempts(self):
         """Кнопка 'Экспорт в...': выбор папки и копирование выбранных
         клипов (+ превью jpg) в воркере с прогрессом в логе."""
         if not self.selected_attempts:
+            return
+        if self._warn_if_busy():
             return
         dst = filedialog.askdirectory(title=i18n.tr("Куда экспортировать попытки"))
         if not dst:
@@ -660,15 +674,21 @@ class AttemptsGridMixin:
         self._clear_processing_state()
 
     def delete_attempt_file(self, attempt):
-        """Удаление одной попытки (двухфазная кнопка в плеере) + обновление UI"""
+        """Удаление одной попытки (двухфазная кнопка в плеере) + обновление UI.
+        Во время обработки не удаляет и возвращает False."""
+        if self._warn_if_busy():
+            return False
         self._delete_attempt_files([attempt])
         self.save_athlete_mapping()
         self.save_ratings()
         self.update_attempt_thumbnails()
         self.update_athlete_list()
+        return True
 
     def delete_selected_attempts(self):
         """Удаляет выбранные попытки, сегменты скана и ненарезанных кандидатов."""
+        if self._warn_if_busy():
+            return
         seg_keys = set(getattr(self, 'selected_segments', set()) or ())
         with self._candidates_lock:
             sel_cands = [c for c in self.candidates

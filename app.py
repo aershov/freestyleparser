@@ -3762,6 +3762,8 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
 
     def start_thumbnail_regeneration(self):
         """Кнопка 'Обновить превью': блокирует кнопки и запускает воркер."""
+        if self._warn_if_busy():
+            return
         self.processing = True
         self.button_process.config(state=tk.DISABLED)
         self.button_stop.config(state=tk.NORMAL)

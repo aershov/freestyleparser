@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE_FILES = ["app.py", "Components.py", "utils.py", "splitter.py",
               "attempts_v2.py", "athlete_attribution.py", "player.py",
               "day_files.py", "processing_ui.py", "attempts_grid.py",
-              "scan_marks.py", "processing_run.py", "diagnostics.py"]
+              "scan_marks.py", "processing_run.py", "diagnostics.py", "window_ui.py"]
 EN = os.path.join(ROOT, "locales", "en.json")
 
 # Модули, в которых ищем tr-вызовы (относительно ROOT)

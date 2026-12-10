@@ -74,36 +74,13 @@ class AttemptMediaMixin:
                 self._thumb_model = load_yolo_model()
             model = self._thumb_model
             cap = open_capture(self.get_absolute_path(video_path))
-            if not cap.isOpened():
-                return False
-            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-            n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            duration = n_frames / fps if fps > 0 else 0.0
-            step_s = 0.5
-            n_samples = min(int(duration / step_s) + 1, 120)
-            step = max(1, round(n_frames / max(n_samples, 1)))
-            best = None  # (score, frame)
-            fi = 0
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                if fi % step == 0:
-                    small = cv2.resize(frame, None, fx=0.4, fy=0.4)
-                    res = model(small, verbose=False)[0]
-                    H, W = frame.shape[:2]
-                    for box in res.boxes:
-                        if int(box.cls[0]) != 0 or float(box.conf[0]) < 0.4:
-                            continue
-                        x1, y1, x2, y2 = [c / 0.4 for c in box.xyxy[0].cpu().numpy()]
-                        cx, cy = (x1 + x2) / 2 / W, (y1 + y2) / 2 / H
-                        dist = ((abs(cx - 0.5) * 2) ** 2 + (abs(cy - 0.5) * 2) ** 2) ** 0.5
-                        area = max((x2 - x1) / W * (y2 - y1) / H, 1e-6)
-                        score = float(box.conf[0]) * (1.0 - dist) * (area ** 0.25)
-                        if best is None or score > best[0]:
-                            best = (score, frame.copy())
-                fi += 1
-            cap.release()
+            try:
+                if not cap.isOpened():
+                    return False
+                best = self._best_thumb_frame(cap, model)
+            finally:
+                # и при ошибке YOLO/чтения: иначе файл клипа остаётся открытым
+                cap.release()
             if best is None:
                 return self.generate_thumbnail(os.path.basename(video_path),
                                                output_path)
@@ -112,8 +89,42 @@ class AttemptMediaMixin:
             return imwrite_unicode(output_path, best[1],
                                    [cv2.IMWRITE_JPEG_QUALITY, STILL_JPEG_QUALITY])
         except Exception as e:
-            self.log(f"Ошибка умного превью {video_path}: {e}", logging.ERROR)
+            self.log(i18n.tr("Ошибка умного превью {file}: {err}",
+                             file=video_path, err=e), logging.ERROR)
             return False
+
+    @staticmethod
+    def _best_thumb_frame(cap, model):
+        """Лучший кадр для превью: (score, frame) или None, если
+        каякер не найден ни в одном сэмпле."""
+        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+        n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        duration = n_frames / fps if fps > 0 else 0.0
+        step_s = 0.5
+        n_samples = min(int(duration / step_s) + 1, 120)
+        step = max(1, round(n_frames / max(n_samples, 1)))
+        best = None  # (score, frame)
+        fi = 0
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if fi % step == 0:
+                small = cv2.resize(frame, None, fx=0.4, fy=0.4)
+                res = model(small, verbose=False)[0]
+                H, W = frame.shape[:2]
+                for box in res.boxes:
+                    if int(box.cls[0]) != 0 or float(box.conf[0]) < 0.4:
+                        continue
+                    x1, y1, x2, y2 = [c / 0.4 for c in box.xyxy[0].cpu().numpy()]
+                    cx, cy = (x1 + x2) / 2 / W, (y1 + y2) / 2 / H
+                    dist = ((abs(cx - 0.5) * 2) ** 2 + (abs(cy - 0.5) * 2) ** 2) ** 0.5
+                    area = max((x2 - x1) / W * (y2 - y1) / H, 1e-6)
+                    score = float(box.conf[0]) * (1.0 - dist) * (area ** 0.25)
+                    if best is None or score > best[0]:
+                        best = (score, frame.copy())
+            fi += 1
+        return best
 
     def regenerate_all_thumbnails(self):
         """Пересоздаёт превью всех попыток через smart_thumbnail (в воркере)."""
@@ -127,9 +138,15 @@ class AttemptMediaMixin:
                     break
                 jpg = os.path.join(self.output_folder,
                                    f"{os.path.splitext(name)[0]}.jpg")
-                if os.path.exists(jpg):
-                    os.remove(jpg)
-                self.smart_thumbnail(name, jpg)
+                # новое превью - во временный файл, старое заменяем только
+                # при успехе: иначе неудача оставляла плитку без картинки
+                tmp = jpg + '.regen.jpg'
+                try:
+                    if self.smart_thumbnail(name, tmp) and os.path.exists(tmp):
+                        os.replace(tmp, jpg)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
                 self.log(i18n.tr("Превью {i}/{n}: {name}", i=i + 1, n=len(files), name=name))
         except Exception as e:
             self.log(i18n.tr("Ошибка регенерации превью: {err}", err=e), logging.ERROR)
@@ -176,11 +193,14 @@ class AttemptMediaMixin:
                 t_seek = at_real_seconds if at_real_seconds is not None else 0.7
 
             if sys.platform == "darwin":  # macOS
-                # Скрипт открывает файл и сразу запускает воспроизведение
+                # Скрипт открывает файл и сразу запускает воспроизведение;
+                # путь - строка AppleScript: кавычки и обратный слэш экранируем, иначе
+                # папка с " в имени ломала скрипт
+                as_path = abs_path.replace('\\', '\\\\').replace('"', '\\"')
                 applescript = f'''
                 tell application "QuickTime Player"
                     activate
-                    open POSIX file "{abs_path}"
+                    open POSIX file "{as_path}"
                     delay 0.5
                     tell document 1
                         try

@@ -43,3 +43,18 @@ def test_linux_without_vlc_falls_back_to_xdg_open(tmp_path, monkeypatch):
     app.open_video('0001.mp4')
     assert calls == [['xdg-open', str(clip)]]
     assert not any('системным способом' in m for m in app.logs)
+
+
+def test_macos_applescript_escapes_quotes(tmp_path, monkeypatch):
+    folder = tmp_path / 'dir "q"'
+    folder.mkdir()
+    clip = folder / '0001.mp4'
+    clip.write_bytes(b'x')
+    calls = []
+    monkeypatch.setattr(A.sys, 'platform', 'darwin')
+    monkeypatch.setattr(A.subprocess, 'Popen', lambda args, **k: calls.append(args))
+    _App(folder).open_video('0001.mp4')
+    script = calls[0][2]
+    assert calls[0][:2] == ['osascript', '-e']
+    escaped = str(clip).replace('"', '\\"')
+    assert f'open POSIX file "{escaped}"' in script

@@ -15,7 +15,7 @@ _strategy/_mode_label/_ui_slowmo_factor/_strategy_disk_gb/STRATEGY_MODES
 (processing_ui.py), _mark_processed/_skip_missing_source/
 _available_sources/_is_source_video (day_files.py), on_candidate_found/
 save_candidates (scan_marks.py), _save_attempt_still/_still_time/
-generate_thumbnail, обёртки атрибуции атлетов (app.py).
+generate_thumbnail (attempt_media.py), обёртки атрибуции атлетов (app.py).
 
 UI панели обработки (кнопки, стратегии, подсказки) - в processing_ui.py;
 логгер и диагностика ffmpeg/исходников - в diagnostics.py.

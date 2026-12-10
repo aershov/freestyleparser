@@ -2,13 +2,10 @@
 (раньше вызывал os.startfile, которого нет на macOS/Linux)."""
 import pytest
 
-import app as A
+import attempt_media as A
 
 
-class _App:
-    _open_with_system = staticmethod(A.FreestyleParserApp._open_with_system)
-    open_video = A.FreestyleParserApp.open_video
-
+class _App(A.AttemptMediaMixin):
     def __init__(self, folder):
         self.folder = str(folder)
         self._active_slowmo_factor = 1
@@ -26,7 +23,7 @@ def test_open_with_system_command(monkeypatch, platform, cmd):
     calls = []
     monkeypatch.setattr(A.sys, 'platform', platform)
     monkeypatch.setattr(A.subprocess, 'Popen', lambda args, **k: calls.append(args))
-    A.FreestyleParserApp._open_with_system('/x/0001.mp4')
+    A.AttemptMediaMixin._open_with_system('/x/0001.mp4')
     assert calls == [[cmd, '/x/0001.mp4']]
 
 

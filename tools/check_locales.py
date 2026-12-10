@@ -26,7 +26,7 @@ CODE_FILES = ["app.py", "Components.py", "utils.py", "splitter.py",
               "attempts_v2.py", "athlete_attribution.py", "player.py",
               "day_files.py", "processing_ui.py", "attempts_grid.py",
               "scan_marks.py", "processing_run.py", "diagnostics.py", "window_ui.py",
-              "attempt_media.py"]
+              "attempt_media.py", "app_settings.py"]
 EN = os.path.join(ROOT, "locales", "en.json")
 
 # Модули, в которых ищем tr-вызовы (относительно ROOT)

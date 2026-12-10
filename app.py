@@ -11,10 +11,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import cv2
 from PIL import Image, ImageTk
-import subprocess
 import datetime
 import threading
-import yaml
 import logging
 from utils import *
 from athlete_attribution import AthleteAttribution
@@ -33,47 +31,13 @@ from processing_run import ProcessingRunMixin
 from diagnostics import DiagnosticsMixin
 from window_ui import WindowUiMixin
 from attempt_media import AttemptMediaMixin
+from app_settings import SettingsMixin
+from app_runtime import APP_VERSION, _acquire_single_instance_lock
 # splitter тянет torch+ultralytics (~1-3с) - импортируем лениво в местах
 # использования, чтобы окно появлялось быстрее
 import sys
 import traceback
 
-def _git_version(base):
-    """Последний git-тег (как build.py) - для запуска из исходников, где
-    version.txt остаётся от прошлой сборки и устаревает. Молча None,
-    если git нет / не репозиторий / долго."""
-    try:
-        kwargs = {}
-        if sys.platform == 'win32':
-            kwargs['creationflags'] = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        out = subprocess.run(['git', 'describe', '--tags', '--abbrev=0'],
-                             cwd=base, capture_output=True, timeout=3, **kwargs)
-        v = out.stdout.decode('utf-8', 'replace').strip().lstrip('v')
-        return v if out.returncode == 0 and v else None
-    except Exception:
-        return None
-
-
-def _load_app_version():
-    """Версия из version.txt, который build.py пишет из git-тега при сборке
-    (в бандле). Из исходников - сначала последний git-тег, version.txt -
-    запасной вариант. Fallback - 'dev'."""
-    base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
-    if not getattr(sys, 'frozen', False):
-        v = _git_version(base)
-        if v:
-            return v
-    try:
-        with open(os.path.join(base, 'version.txt')) as f:
-            v = f.read().strip()
-            if v:
-                return v
-    except Exception:
-        pass
-    return 'dev'
-
-
-APP_VERSION = _load_app_version()
 
 THUMB_X = 180  # (не используется: превью хранятся полным кадром, UI масштабирует)
 THUMB_Y = 120
@@ -83,7 +47,7 @@ logging.basicConfig(level=logging.INFO)
 
 class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin,
                          ScanMarksMixin, ProcessingRunMixin, DiagnosticsMixin,
-                         WindowUiMixin, AttemptMediaMixin):
+                         WindowUiMixin, AttemptMediaMixin, SettingsMixin):
     APP_VERSION = APP_VERSION  # для DiagnosticsMixin.setup_logger
 
     def __init__(self, root):
@@ -275,53 +239,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
                 self.log(i18n.tr("Попытка {attempt} привязана к атлету {athlete_name}",
                                  attempt=attempt, athlete_name=athlete_name))
                 return
-
-    def _settings_file(self):
-        return os.path.join(self._app_folder, "settings.yaml")
-
-    def _on_language_selected(self, event=None):
-        """Смена языка из шапки: применяем и запоминаем в настройках."""
-        code = self._lang_by_code.get(self.lang_var.get())
-        if code:
-            self._apply_language(code)
-
-    def _apply_language(self, code):
-        i18n.set_language(code)
-        ui = self.settings.setdefault('ui', {})
-        ui['language'] = code
-        self._save_settings()
-        self.root.title(i18n.tr("app.title", version=APP_VERSION))
-        # Рантайм-перерисовка всех запомненных виджетов и открытых окон
-        ui_tr.retext(self.root)
-        self.lang_var.set(code.upper())
-
-    def _load_settings(self):
-        """Настройки из ~/.FreestyleParser/settings.yaml (старый плоский формат
-        с last_output_folder мигрируем)."""
-        try:
-            f = self._settings_file()
-            if os.path.exists(f):
-                with open(f, "r", encoding="utf-8") as fh:
-                    data = yaml.safe_load(fh) or {}
-                ui = data.get('ui') or {}
-                self.settings = {'ui': ui}
-                last = data.get('last_output_folder')
-                if last:
-                    ui.setdefault('last_output_folder', last)
-                return ui
-        except Exception:
-            pass
-        self.settings = {'ui': {}}
-        return self.settings['ui']
-
-    def _save_settings(self):
-        """Сохраняет настройки (ui.*)."""
-        try:
-            with open(self._settings_file(), "w", encoding="utf-8") as f:
-                yaml.dump({'ui': self.settings.get('ui', {})}, f,
-                          allow_unicode=True)
-        except Exception as e:
-            print(f"Не удалось сохранить настройки: {e}")
 
     def get_colors_from_athlete(self, frame_bg, frame_with, bbox=None, k=5, threshold=10):
         roi = extract_athlete_difference(frame_bg, frame_with, bbox)
@@ -635,6 +552,23 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
             athlete_widget.button.configure(command=lambda n=name: self.set_filter(n))
 
     def setup_ui(self):
+        """Окно целиком: раскладка панелей, переключатель языка, панель
+        «Атлеты / Скан», логи, оформление панелей, колесо мыши."""
+        self._build_main_layout()
+        self._build_athletes_panel()
+        self._build_log_panel()
+        self._decorate_panels()
+
+        # колесо мыши: один глобальный обработчик для всех скроллируемых панелей
+        self._setup_wheel_scrolling()
+
+        # Плавающий выбор языка: поднимаем поверх всего (панели созданы
+        # позже него и по z-порядку лежат выше)
+        self.header_bar.lift()
+
+    def _build_main_layout(self):
+        """Основной контейнер, переключатель языка, левый блок (файлы, ROI,
+        настройки обработки) и правый блок с панелью «Попытки»."""
         # === Основной контейнер с вертикальной ориентацией ===
         self.main_frame = tk.PanedWindow(self.root, orient=tk.VERTICAL)
         # заметный шов: иначе на Windows границу панелей не видно и
@@ -644,22 +578,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self.main_frame.configure(sashwidth=6, sashrelief=tk.RAISED)
         self.main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=(10, 34))
 
-        # === Плавающий выбор языка в правом верхнем углу (в титлбар ОС
-        # Tkinter виджеты не помещает) - поверх пустого угла панели «Попытки» ===
-        # Компактно: двухбуквенный код (RU/EN) вместо полного названия
-        self.header_bar = tk.Frame(self.main_frame)
-        self.header_bar.place(relx=1.0, rely=0.0, x=-12, y=4, anchor='ne')
-        self.header_lang_label = tk.Label(self.header_bar, text="🌐")
-        self.header_lang_label.pack(side=tk.LEFT, padx=(0, 3))
-        self.lang_var = tk.StringVar(value=i18n.get_language().upper())
-        self._lang_by_code = {code.upper(): code
-                              for code, _ in i18n.available_languages()}
-        lang_codes = sorted(self._lang_by_code)
-        self.lang_menu = ttk.Combobox(
-            self.header_bar, textvariable=self.lang_var, values=lang_codes,
-            state='readonly', width=4)
-        self.lang_menu.pack(side=tk.LEFT)
-        self.lang_menu.bind('<<ComboboxSelected>>', self._on_language_selected)
+        self._build_language_switch()
 
         # === Верхний контейнер с двумя частями ===
         self.top_frame = tk.PanedWindow(self.main_frame, orient=tk.HORIZONTAL)
@@ -703,6 +622,9 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         # --- Попытки ---
         self._build_attempts_panel()
 
+    def _build_athletes_panel(self):
+        """Панель «Атлеты / Скан» (сейчас скрыта: создаётся, но не
+        добавляется в окно - см. комментарий ниже)."""
         # --- Атлеты ---
         # === Атлеты + Скан атлетов: одна панель, вкладки нарисованы вручную
         # (ttk.Notebook на macOS aqua рисует толстую тематическую рамку
@@ -821,107 +743,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
 
         # Инициализируем список атлетов
         self.update_athlete_list()
-
-        # === ЛОГИ ===
-        # Логи: сворачиваемая панель, по умолчанию скрыта.
-        # Кнопка-язычок живёт в постоянной полосе внизу окна (под ней
-        # зарезервировано 34px в отступе main_frame) - на низком окне
-        # контент скроллится и никогда не оказывается под язычком.
-        self.logs_bar = tk.Frame(self.root)
-        self.logs_bar.place(relx=0.0, rely=1.0, x=14, y=-10,
-                            anchor='sw', relwidth=1.0, width=-28, height=24)
-        self.logs_btn = tk.Label(self.logs_bar, text=i18n.tr('▸ Логи'),
-                                 cursor='hand2', font=('Arial', 10, 'bold'),
-                                 padx=4, bg='#e8e8e8')
-        self.logs_btn.pack(side=tk.LEFT, anchor='sw')
-        self.logs_btn.bind('<Button-1>', lambda e: self._toggle_logs())
-        self.frame_logs_wrap = tk.Frame(self.main_frame)
-        self.main_frame.add(self.frame_logs_wrap)
-        self.frame_logs = tk.LabelFrame(self.frame_logs_wrap, text=i18n.tr("Логи"))
-        self.frame_logs.pack(fill=tk.BOTH, expand=True)
-        # панель скрыта по умолчанию (прячем саму pane PanedWindow)
-        self._logs_visible = False
-        self.main_frame.paneconfigure(self.frame_logs_wrap, hide=True)
-
-        # Копирование из панели логов: на Windows Ctrl+C в readonly Text
-        # работает нестабильно - даём явные способы (кнопка + правый клик)
-        copy_bar = tk.Frame(self.frame_logs)
-        copy_bar.pack(side="top", fill="x")
-        def _log_copy_all():
-            self.root.clipboard_clear()
-            self.root.clipboard_append(self.log_text.get('1.0', 'end-1c'))
-            self.log(i18n.tr("Логи скопированы в буфер обмена"))
-        copy_btn = tk.Button(copy_bar, text=i18n.tr("📋 Копировать всё"),
-                             command=_log_copy_all)
-        copy_btn.pack(side="right", padx=4, pady=2)
-        self._attach_tooltip(copy_btn,
-                             i18n.tr("Скопировать весь лог в буфер обмена\n"
-                                     "(правый клик по тексту - копировать выделенное)"))
-        def _log_copy_selection():
-            try:
-                txt = self.log_text.get('sel.first', 'sel.last')
-            except tk.TclError:
-                return
-            if txt:
-                self.root.clipboard_clear()
-                self.root.clipboard_append(txt)
-
-        # Создаем текстовое поле для логов с прокруткой
-        self.log_text = tk.Text(self.frame_logs, height=6, wrap=tk.WORD)
-        self.log_scrollbar = ttk.Scrollbar(self.frame_logs, orient="vertical", command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=self.log_scrollbar.set)
-
-        # Размещаем текстовое поле и скроллбар
-        self.log_text.pack(side="left", fill="both", expand=True)
-        self.log_scrollbar.pack(side="right", fill="y")
-
-        # Делаем текстовое поле только для чтения
-        self.log_text.configure(state='disabled')
-        log_menu = tk.Menu(self.log_text, tearoff=0)
-        log_menu.add_command(label=i18n.tr("Копировать"),
-                             command=_log_copy_selection)
-        log_menu.add_command(label=i18n.tr("Копировать всё"),
-                             command=_log_copy_all)
-        self.log_text.bind('<Button-3>',
-                           lambda e: log_menu.tk_popup(e.x_root, e.y_root))
-        self.log_text.bind('<Control-a>',
-                           lambda e: (self.log_text.tag_add('sel', '1.0', 'end-1c'), 'break')[1])
-
-        # Схлопываемые панели левого блока (кнопка '-/+' в шапке)
-        for f in (self.frame_files, self.frame_roi, self.frame_output):
-            self._make_collapsible(f)
-
-        # Справка '?' в шапке каждого блока - открывает справку
-        # на соответствующем разделе docs/help.html
-        self._add_help_badge(self.frame_files, 'files',
-                             i18n.tr("Справка: Файлы"))
-        self._add_help_badge(self.frame_roi, 'roi',
-                             i18n.tr("Справка: Область интереса"))
-        self._add_help_badge(self.frame_output, 'params',
-                             i18n.tr("Справка: Настройки обработки"))
-        self._add_help_badge(self.frame_attempts, 'player',
-                             i18n.tr("Справка: попытки и плеер"))
-        self._add_help_badge(self.frame_athletes, 'athletes',
-                             i18n.tr("Справка: Атлеты и Скан"))
-        self._add_help_badge(self.frame_logs, 'logs',
-                             i18n.tr("Справка: Логи"))
-
-        # Панель 'Атлеты / Скан': скрываемая целиком (кнопка-язычок внизу
-        # справа; при скрытии панель попыток расширяется).
-        # Временно скрыта вместе с панелью - вернуть вместе с right_frame.add
-        # self._ath_pane_visible = True
-        # self.ath_toggle = tk.Label(self.right_frame, text='⇥', cursor='hand2',
-        #                            font=('Arial', 9, 'bold'), padx=3,
-        #                            bg='#e8e8e8')
-        # self.ath_toggle.place(relx=1.0, rely=1.0, x=-26, y=-4, anchor='se')
-        # self.ath_toggle.bind('<Button-1>', lambda e: self._toggle_athletes())
-
-        # колесо мыши: один глобальный обработчик для всех скроллируемых панелей
-        self._setup_wheel_scrolling()
-
-        # Плавающий выбор языка: поднимаем поверх всего (панели созданы
-        # позже него и по z-порядку лежат выше)
-        self.header_bar.lift()
 
 
     def _toggle_athletes(self):
@@ -1508,21 +1329,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
     def update_drag_window(self):
         # Реализация обновления позиции окна перетаскивания
         pass
-
-
-def _acquire_single_instance_lock():
-    """Защита от второго экземпляра: медленный старт (распаковка exe,
-    загрузка моделей) провоцирует повторный клик по иконке - открывалось
-    два окна. Держим localhost-сокет на фиксированном порту; если занят -
-    приложение уже запущено."""
-    import socket
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(('127.0.0.1', 54321))
-        sock.listen(1)
-        return sock
-    except OSError:
-        return None
 
 
 if __name__ == "__main__":

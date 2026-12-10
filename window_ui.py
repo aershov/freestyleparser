@@ -1,13 +1,16 @@
 """Оформление окна: сворачиваемые панели (кнопка «−/+» в шапке), справка
 («?» в шапке блока, HTML-справка в браузере на языке интерфейса),
-показ/скрытие панели «Логи», всплывающие подсказки и единый обработчик
-колеса мыши/тачпада для скроллируемых панелей. Вынесено из app.py без
-изменения поведения.
+панель «Логи» (построение, копирование, показ/скрытие), кнопки «−/+» и
+«?» в шапках панелей (_decorate_panels), всплывающие подсказки и единый
+обработчик колеса мыши/тачпада для скроллируемых панелей. Вынесено из
+app.py без изменения поведения.
 
 Методы приложения - в WindowUiMixin (FreestyleParserApp наследует его).
-Mixin опирается на атрибуты приложения: root, _app_folder, main_frame/
-top_frame, frame_logs_wrap/logs_btn (панель логов), скроллируемые канвасы
-left_canvas/attempts_canvas/athletes_canvas/segments_canvas.
+Mixin опирается на атрибуты приложения: root, _app_folder, log, main_frame/
+top_frame, frame_files/frame_roi/frame_output/frame_attempts/
+frame_athletes (шапки панелей), скроллируемые канвасы
+left_canvas/attempts_canvas/athletes_canvas/segments_canvas. Панель логов
+(frame_logs_wrap, logs_btn, log_text) создаёт _build_log_panel.
 """
 
 import os
@@ -16,7 +19,7 @@ import subprocess
 import sys
 import tkinter as tk
 import traceback
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 import i18n
 
@@ -219,6 +222,107 @@ class WindowUiMixin:
             self.logs_btn.config(text=i18n.tr('▾ Логи'))
             self._logs_visible = True
         self.logs_btn.lift()
+
+    # === Построение панели «Логи» и оформление шапок панелей ===
+
+    def _build_log_panel(self):
+        """Панель «Логи»: язычок внизу окна, текст с прокруткой,
+        копирование (кнопка и правый клик)."""
+        # === ЛОГИ ===
+        # Логи: сворачиваемая панель, по умолчанию скрыта.
+        # Кнопка-язычок живёт в постоянной полосе внизу окна (под ней
+        # зарезервировано 34px в отступе main_frame) - на низком окне
+        # контент скроллится и никогда не оказывается под язычком.
+        self.logs_bar = tk.Frame(self.root)
+        self.logs_bar.place(relx=0.0, rely=1.0, x=14, y=-10,
+                            anchor='sw', relwidth=1.0, width=-28, height=24)
+        self.logs_btn = tk.Label(self.logs_bar, text=i18n.tr('▸ Логи'),
+                                 cursor='hand2', font=('Arial', 10, 'bold'),
+                                 padx=4, bg='#e8e8e8')
+        self.logs_btn.pack(side=tk.LEFT, anchor='sw')
+        self.logs_btn.bind('<Button-1>', lambda e: self._toggle_logs())
+        self.frame_logs_wrap = tk.Frame(self.main_frame)
+        self.main_frame.add(self.frame_logs_wrap)
+        self.frame_logs = tk.LabelFrame(self.frame_logs_wrap, text=i18n.tr("Логи"))
+        self.frame_logs.pack(fill=tk.BOTH, expand=True)
+        # панель скрыта по умолчанию (прячем саму pane PanedWindow)
+        self._logs_visible = False
+        self.main_frame.paneconfigure(self.frame_logs_wrap, hide=True)
+
+        # Копирование из панели логов: на Windows Ctrl+C в readonly Text
+        # работает нестабильно - даём явные способы (кнопка + правый клик)
+        copy_bar = tk.Frame(self.frame_logs)
+        copy_bar.pack(side="top", fill="x")
+        def _log_copy_all():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.log_text.get('1.0', 'end-1c'))
+            self.log(i18n.tr("Логи скопированы в буфер обмена"))
+        copy_btn = tk.Button(copy_bar, text=i18n.tr("📋 Копировать всё"),
+                             command=_log_copy_all)
+        copy_btn.pack(side="right", padx=4, pady=2)
+        self._attach_tooltip(copy_btn,
+                             i18n.tr("Скопировать весь лог в буфер обмена\n"
+                                     "(правый клик по тексту - копировать выделенное)"))
+        def _log_copy_selection():
+            try:
+                txt = self.log_text.get('sel.first', 'sel.last')
+            except tk.TclError:
+                return
+            if txt:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(txt)
+
+        # Создаем текстовое поле для логов с прокруткой
+        self.log_text = tk.Text(self.frame_logs, height=6, wrap=tk.WORD)
+        self.log_scrollbar = ttk.Scrollbar(self.frame_logs, orient="vertical", command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=self.log_scrollbar.set)
+
+        # Размещаем текстовое поле и скроллбар
+        self.log_text.pack(side="left", fill="both", expand=True)
+        self.log_scrollbar.pack(side="right", fill="y")
+
+        # Делаем текстовое поле только для чтения
+        self.log_text.configure(state='disabled')
+        log_menu = tk.Menu(self.log_text, tearoff=0)
+        log_menu.add_command(label=i18n.tr("Копировать"),
+                             command=_log_copy_selection)
+        log_menu.add_command(label=i18n.tr("Копировать всё"),
+                             command=_log_copy_all)
+        self.log_text.bind('<Button-3>',
+                           lambda e: log_menu.tk_popup(e.x_root, e.y_root))
+        self.log_text.bind('<Control-a>',
+                           lambda e: (self.log_text.tag_add('sel', '1.0', 'end-1c'), 'break')[1])
+
+    def _decorate_panels(self):
+        """Кнопки «−/+» (сворачивание) и «?» (справка) в шапках панелей."""
+        # Схлопываемые панели левого блока (кнопка '-/+' в шапке)
+        for f in (self.frame_files, self.frame_roi, self.frame_output):
+            self._make_collapsible(f)
+
+        # Справка '?' в шапке каждого блока - открывает справку
+        # на соответствующем разделе docs/help.html
+        self._add_help_badge(self.frame_files, 'files',
+                             i18n.tr("Справка: Файлы"))
+        self._add_help_badge(self.frame_roi, 'roi',
+                             i18n.tr("Справка: Область интереса"))
+        self._add_help_badge(self.frame_output, 'params',
+                             i18n.tr("Справка: Настройки обработки"))
+        self._add_help_badge(self.frame_attempts, 'player',
+                             i18n.tr("Справка: попытки и плеер"))
+        self._add_help_badge(self.frame_athletes, 'athletes',
+                             i18n.tr("Справка: Атлеты и Скан"))
+        self._add_help_badge(self.frame_logs, 'logs',
+                             i18n.tr("Справка: Логи"))
+
+        # Панель 'Атлеты / Скан': скрываемая целиком (кнопка-язычок внизу
+        # справа; при скрытии панель попыток расширяется).
+        # Временно скрыта вместе с панелью - вернуть вместе с right_frame.add
+        # self._ath_pane_visible = True
+        # self.ath_toggle = tk.Label(self.right_frame, text='⇥', cursor='hand2',
+        #                            font=('Arial', 9, 'bold'), padx=3,
+        #                            bg='#e8e8e8')
+        # self.ath_toggle.place(relx=1.0, rely=1.0, x=-26, y=-4, anchor='se')
+        # self.ath_toggle.bind('<Button-1>', lambda e: self._toggle_athletes())
 
     # === Колесо мыши / тачпад ===
 

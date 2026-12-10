@@ -2,6 +2,7 @@
 import datetime
 import os
 
+import pytest
 import yaml
 
 import day_files as D
@@ -81,18 +82,116 @@ class _Host(D.DayFilesMixin):
         self.logs.append(str(msg))
 
 
+def _video(folder, name, size):
+    """Файл-исходник заданного размера (содержимое не важно)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_bytes(b'x' * size)
+    return str(path)
+
+
+def _write_processed(folder, data):
+    with open(D.processed_path(str(folder)), 'w', encoding='utf-8') as fh:
+        yaml.dump(data, fh, allow_unicode=True)
+
+
+def test_processed_key(tmp_path):
+    f = _video(tmp_path / 'card', '00011.MTS', 7)
+    assert D.processed_key(f) == '00011.MTS|7'
+    assert D.processed_key(str(tmp_path / 'nope.MTS')) is None
+
+
 def test_processed_marks_roundtrip(tmp_path):
-    host = _Host(tmp_path, ['/v/CAM1.MTS', '/v/CAM2.MTS'])
+    day = tmp_path / 'day'
+    day.mkdir()
+    cam1 = _video(tmp_path / 'v', 'CAM1.MTS', 10)
+    cam2 = _video(tmp_path / 'v', 'CAM2.MTS', 20)
+    cam3 = _video(tmp_path / 'other', 'CAM3.MTS', 30)
+    host = _Host(day, [cam1, cam2])
     assert not host._folder_has_work()
-    host._mark_processed('/v/CAM1.MTS', 'manual')
-    host._mark_processed('/other/CAM3.MTS', 'attempts')
-    assert host._is_processed('/v/CAM1.MTS', 'manual')
-    assert not host._is_processed('/v/CAM1.MTS', 'attempts')
+    host._mark_processed(cam1, 'manual')
+    host._mark_processed(cam3, 'attempts')
+    data = host._load_processed()
+    assert set(data) == {'CAM1.MTS|10', 'CAM3.MTS|30'}
+    assert D.processed_mark(data, cam1)['strategy'] == 'manual'
+    assert D.processed_mark(data, cam2) is None
     assert host._folder_has_work()
     assert not os.path.exists(host._processed_file() + '.tmp')
     # «Начать заново» снимает отметки только выбранных файлов
     host._clear_processed_marks()
-    assert set(host._load_processed()) == {'CAM3.MTS'}
+    assert set(host._load_processed()) == {'CAM3.MTS|30'}
+
+
+def test_same_name_different_cards(tmp_path):
+    """Два 00011.MTS с разных карт (разный размер) - разные отметки."""
+    day = tmp_path / 'day'
+    day.mkdir()
+    a = _video(tmp_path / 'LUMIX', '00011.MTS', 100)
+    b = _video(tmp_path / 'SONY', '00011.MTS', 200)
+    host = _Host(day, [a, b])
+    host._mark_processed(a, 'manual')
+    data = host._load_processed()
+    assert D.processed_mark(data, a) is not None
+    assert D.processed_mark(data, b) is None
+    # та же карта под другой точкой монтирования - та же отметка
+    a2 = _video(tmp_path / 'LUMIX 1', '00011.MTS', 100)
+    assert D.processed_mark(data, a2) is not None
+
+
+def test_legacy_marks_by_name(tmp_path):
+    """Старый формат (ключ - имя файла) читается как отметка для любого
+    файла с этим именем; снимается «Начать заново»; новая отметка его не
+    трогает."""
+    day = tmp_path / 'day'
+    day.mkdir()
+    a = _video(tmp_path / 'LUMIX', '00011.MTS', 100)
+    b = _video(tmp_path / 'SONY', '00011.MTS', 200)
+    old = {'00011.MTS': {'strategy': 'manual', 'when': '2026-05-01T10:00:00'}}
+    _write_processed(day, old)
+    host = _Host(day, [a])
+    data = host._load_processed()
+    assert D.processed_mark(data, a) == old['00011.MTS']
+    assert D.processed_mark(data, b) == old['00011.MTS']
+    host._mark_processed(a, 'attempts')
+    data = host._load_processed()
+    assert set(data) == {'00011.MTS', '00011.MTS|100'}
+    assert D.processed_mark(data, a)['strategy'] == 'attempts'
+    host._clear_processed_marks()
+    assert host._load_processed() == {}
+
+
+def test_missing_source_marks(tmp_path):
+    """Файла нет на диске (флешка вынута): отметка ищется по имени -
+    «имя|любой размер» или старая запись; «Начать заново» снимает все
+    «имя|*»; отметка после прогона - по одному имени."""
+    day = tmp_path / 'day'
+    day.mkdir()
+    gone = str(tmp_path / 'LUMIX' / '00011.MTS')
+    data = {'00011.MTS|100': {'strategy': 'manual'},
+            '00012.MTS|5': {'strategy': 'manual'}}
+    assert D.processed_mark(data, gone) == {'strategy': 'manual'}
+    assert D.processed_mark({'00011.MTS': {'strategy': 'x'}}, gone) == {'strategy': 'x'}
+    assert D.processed_mark({}, gone) is None
+    assert D.drop_processed_marks(data, gone)
+    assert set(data) == {'00012.MTS|5'}
+    assert not D.drop_processed_marks(data, gone)
+    host = _Host(day, [gone])
+    host._mark_processed(gone, 'manual')
+    assert set(host._load_processed()) == {'00011.MTS'}
+
+
+@pytest.mark.parametrize('text', ['a: [unclosed\n', '- 1\n- 2\n', 'just text\n', ''])
+def test_processed_broken_or_foreign(tmp_path, text):
+    """Битый/чужой processed.yaml не роняет ни чтение, ни новую отметку."""
+    day = tmp_path / 'day'
+    day.mkdir()
+    with open(D.processed_path(str(day)), 'w', encoding='utf-8') as fh:
+        fh.write(text)
+    a = _video(tmp_path / 'v', 'CAM1.MTS', 3)
+    host = _Host(day, [a])
+    assert host._load_processed() == {}
+    host._mark_processed(a, 'manual')
+    assert set(host._load_processed()) == {'CAM1.MTS|3'}
 
 
 def test_file_is_done_by_candidates_and_segments(tmp_path):

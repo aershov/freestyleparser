@@ -221,19 +221,6 @@ class ProcessingRunMixin:
                 pass
         return []
 
-    def _attempt_already_cut(self, source_video, start):
-        """Попытка из этого исходника около времени start уже нарезана
-        (защита от дублей при докатке прерванного файла: недоконченный
-        файл пересканируется целиком, а его попытки уже на диске).
-        Допуск 2с: границы детекции между прогонами слегка гуляют,
-        а соседние попытки разделены минимум min_pause."""
-        src = os.path.basename(source_video)
-        for a in self._load_attempts_index():
-            if a.get('source') == src and \
-                    abs(float(a.get('start', 0)) - start) < 2.0:
-                return True
-        return False
-
     def _record_attempt(self, attempt):
         """Пишет попытку в attempts_index.yaml (атомарно: tmp + replace),
         сразу после успешной вырезки."""
@@ -1059,7 +1046,7 @@ class ProcessingRunMixin:
     def _remux_clip(self, source_video, start_real, duration_real, output_file,
                     slowmo, label):
         """Вырезка интервала из исходника в output_file (ffmpeg stream copy;
-        для слоумо - сжатие таймстампов, см. on_attempt_file_created).
+        для слоумо - сжатие таймстампов -itsscale, см. ниже).
         Возвращает True при успехе."""
         ffmpeg = get_ffmpeg_path()
         if not ffmpeg:
@@ -1128,13 +1115,6 @@ class ProcessingRunMixin:
         except Exception:
             pass
         return True
-
-    def on_attempt_file_created(self, attempt):
-        """Синхронная нарезка попытки (ручные режимы: «Нарезать» кандидатов).
-        Авто-режим нарезает через фоновую очередь - см. process_videos."""
-        self._cut_attempt_now(attempt)
-        # сообщаем, продолжать или нет (если была отмена кнопкой - то остановимся)
-        return self.processing
 
     def _cut_attempt_now(self, attempt):
         """Нарезает одну попытку (jpg + mp4 + запись в журнал).
@@ -1211,7 +1191,6 @@ class ProcessingRunMixin:
     def _disk_free_gb(self):
         """Свободное место на диске рабочей папки (ГБ) или None."""
         try:
-            import shutil
             return shutil.disk_usage(self.output_folder).free / 1e9
         except Exception:
             return None

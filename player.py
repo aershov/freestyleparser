@@ -1,6 +1,5 @@
 """Встроенный видеоплеер-попап (VideoPreviewPopup), вынесен из app.py."""
 
-import logging
 import os
 import time
 import tkinter as tk
@@ -12,11 +11,6 @@ from PIL import Image, ImageTk
 
 import i18n
 from utils import open_capture_seekable
-
-
-def _live_num_str(num):
-    """Номер live-попытки в формате файла (0005)."""
-    return f"{num:04d}"
 
 
 class VideoPreviewPopup:
@@ -62,18 +56,14 @@ class VideoPreviewPopup:
         return (n - 1) / ((ms_last - ms_first) / 1000.0)
 
     def __init__(self, app, video_path, start_file_sec, title, factor=1,
-                 attempt=None, live=False, live_index=0, interval=None,
+                 attempt=None, interval=None,
                  clip_bytes=None, cand=None, from_original=False):
         self.app = app
         self._path = video_path
         self.attempt = attempt
         # оценка размера нарезки при просмотре из исходника (None = сам файл)
         self._clip_bytes = clip_bytes or 0
-        # Режим live (просмотр без сохранения): навигация по self.app.live_attempts,
-        # кнопки сохранения (или клавиши A/S), границы попытки = интервал просмотра.
         # interval=(t0,t1) реальных секунд - для одиночного просмотра (кандидат)
-        self._live = live
-        self._live_idx = live_index
         # кандидат (просмотр из исходника): переход «Продолжать»/Shift+стрелки
         # по списку ожидающих кандидатов
         self._cand = cand
@@ -167,41 +157,7 @@ class VideoPreviewPopup:
             if self.athlete_key else None
         cb = tk.Checkbutton(ctrl, text=i18n.tr("Продолжать просмотр"),
                             variable=self.auto_next_var)
-        if self._live:
-            # в live-режиме переход - по списку найденных попыток, всегда доступен
-            cb.pack(side=tk.LEFT, padx=4)
-            # --- кнопки сохранения + индикация текущей/предыдущей ---
-            self._save_busy = False
-            # варианты текста кнопок сохранения - для фиксации ширины
-            self._save_btn_samples = [
-                i18n.tr("💾 {word} —", word=w)
-                for w in (i18n.tr("Пред."), i18n.tr("Текущая"))
-            ] + [
-                i18n.tr("✓ {num} сохранена", num="0000"),
-                i18n.tr("⏳ {num} запланирована", num="0000"),
-                i18n.tr("💾 {word} {num}", word=i18n.tr("Текущая"), num="0000"),
-            ]
-            self.save_prev_btn = tk.Label(ctrl, text=i18n.tr('💾 Пред. —'), font=('Arial', 9),
-                                          cursor='hand2', padx=6, pady=2,
-                                          bg='#c8e6c9')
-            self.save_prev_btn.bind('<Button-1>', lambda e: self._save_live('prev'))
-            self.save_prev_btn.pack(side=tk.LEFT, padx=(14, 4))
-            self.save_cur_btn = tk.Label(ctrl, text=i18n.tr('💾 Текущая —'), font=('Arial', 9),
-                                         cursor='hand2', padx=6, pady=2,
-                                         bg='#c8e6c9')
-            self.save_cur_btn.bind('<Button-1>', lambda e: self._save_live('cur'))
-            self.save_cur_btn.pack(side=tk.LEFT, padx=4)
-            self._freeze_label_width(self.save_prev_btn, self._save_btn_samples)
-            self._freeze_label_width(self.save_cur_btn, self._save_btn_samples)
-            self._live_status_var = tk.StringVar()
-            self._live_status_lbl = tk.Label(ctrl, textvariable=self._live_status_var,
-                                             fg='#1565c0', font=('Arial', 9, 'bold'))
-            self._live_status_lbl.pack(side=tk.LEFT, padx=8)
-            self._freeze_label_width(self._live_status_lbl, [
-                i18n.tr("Текущая: {cur} · Пред.: {prev}",
-                        cur="0000", prev="0000"),
-            ])
-        elif self._next_key or self._cand_key is not None:
+        if self._next_key or self._cand_key is not None:
             cb.pack(side=tk.LEFT, padx=4)
         else:
             cb.pack(side=tk.LEFT, padx=4)
@@ -242,9 +198,6 @@ class VideoPreviewPopup:
         self.top.bind('<Shift-Down>', lambda e: self.change_speed(0.5))
         self.top.bind('<Shift-Right>', lambda e: self._goto(1))
         self.top.bind('<Shift-Left>', lambda e: self._goto(-1))
-        if self._live:
-            # сохранение с клавиатуры: S (ы) - текущая, A (ф) - предыдущая
-            self.top.bind('<Key>', self._hotkey_save)
         self.label.bind('<ButtonPress-1>', self._on_video_press)
         self.label.bind('<B1-Motion>', self._on_video_motion)
         self.label.bind('<ButtonRelease-1>', self._on_video_release)
@@ -260,10 +213,6 @@ class VideoPreviewPopup:
         if old is not None and old is not self and old.top.winfo_exists():
             old.close()
         app._preview_popup = self
-        if self._live:
-            # live-режим: позиционируемся на выбранную попытку (интервал,
-            # заголовок, кнопки) вместо клиппового seek от start_file_sec
-            self._load_live_entry(self._live_idx)
         # позиция: по центру горизонтали у верхнего края; между попытками
         # сохраняем геометрию окна (для 'Продолжать' и Shift+стрелок)
         self.top.update_idletasks()
@@ -308,7 +257,7 @@ class VideoPreviewPopup:
             self._on_end()
             return
         self._show(frame)
-        # live-режим: граница попытки - пауза или переход к следующей.
+        # граница интервала попытки - пауза или переход к следующей.
         # За пределами интервала (перематывали стрелками) играем свободно,
         # повторный вход не ловим, чтобы не зациклиться на границе
         if self._interval is not None and self._inside \
@@ -321,33 +270,22 @@ class VideoPreviewPopup:
     def _on_boundary(self):
         """Достигли конца интервала просмотра (если интервал задан):
         Повтор - с начала интервала; 'Продолжать' - следующая попытка
-        (в live-режиме по списку найденных, у кандидатов - по списку
-        ожидающих кандидатов, у клипов - по нарезанным клипам); иначе пауза."""
+        (у кандидатов - по списку ожидающих кандидатов, у клипов - по
+        нарезанным клипам); иначе пауза."""
         if self.loop_var.get():
             self.cap.set(cv2.CAP_PROP_POS_MSEC, self._interval[0] * self.factor * 1000)
             self._inside = True
             self._tick()
             return
-        if self._live and self.auto_next_var.get() \
-                and self._live_idx + 1 < len(self.app.live_attempts):
-            self._goto(1)
-            return
-        if not self._live and self.auto_next_var.get() and self._goto(1):
+        if self.auto_next_var.get() and self._goto(1):
             return
         self.playing = False
         self._update_status()
 
     def _goto(self, delta):
         """Shift+стрелки: следующая/предыдущая попытка в том же окне.
-        live-режим - по списку найденных попыток, у кандидатов - по ожидающим
-        кандидатам, иначе по сохранённым клипам. True - переход состоялся."""
-        if self._live:
-            idx = self._live_idx + delta
-            if not (0 <= idx < len(self.app.live_attempts)):
-                return False
-            self._load_live_entry(idx)
-            self._show_after_load()
-            return True
+        У кандидатов - по ожидающим кандидатам, иначе по сохранённым клипам.
+        True - переход состоялся."""
         if self._cand_key is not None:
             cands = [c for c in self.app.candidates if c['status'] == 'pending']
             keys = [self.app._candidate_key(c) for c in cands]
@@ -465,21 +403,12 @@ class VideoPreviewPopup:
 
     def _on_end(self):
         """Конец клипа/файла: Повтор - с начала; Продолжать - следующая попытка
-        в том же окне (без пересоздания плеера). В live-режиме - по списку
-        найденных попыток."""
+        в том же окне (без пересоздания плеера)."""
         if self.loop_var.get():
             start = self._interval[0] if self._interval is not None else 0.0
             self.cap.set(cv2.CAP_PROP_POS_MSEC, start * self.factor * 1000)
             self._inside = True
             self._tick()
-            return
-        if self._live:
-            if self.auto_next_var.get() \
-                    and self._live_idx + 1 < len(self.app.live_attempts):
-                self._goto(1)
-                return
-            self.playing = False
-            self._update_status()
             return
         if self._cand_key is not None:
             if self.auto_next_var.get() and self._goto(1):
@@ -690,94 +619,6 @@ class VideoPreviewPopup:
         if ok:
             self._show(frame)
 
-    # --- live-режим: загрузка попытки, сохранение, индикация ---
-
-    def _load_live_entry(self, idx):
-        """Загрузка live-попытки: интервал просмотра (с запасами),
-        seek на его начало, заголовок, кнопки сохранения."""
-        if not (0 <= idx < len(self.app.live_attempts)):
-            return
-        la = self.app.live_attempts[idx]
-        self._live_idx = idx
-        sp = float(self.app.processing_params.get('attempt_start_padding', 2))
-        ep = float(self.app.processing_params.get('attempt_end_padding', 0.5))
-        t0 = max(0.0, la['start'] - sp)
-        t1 = la['end'] + ep
-        self._interval = (t0, t1)
-        src = la['file']
-        if not os.path.exists(src):
-            self.app.log(i18n.tr("Исходник не найден: {file}", file=src), logging.ERROR)
-            self.playing = False
-            self._update_status()
-            return
-        self._load_video(src, t0 * self.factor,
-                         i18n.tr("Попытка {attempt} · клип "
-                                 "{start:.0f}–{end:.0f}с — просмотр без сохранения",
-                                 attempt=_live_num_str(la['num']),
-                                 start=la['start'], end=la['end']),
-                         clip_bytes=self.app._estimate_output_bytes(src, t1 - t0))
-        self._inside = True
-        self._refresh_live_ui()
-
-    def _refresh_live_ui(self):
-        """Кнопки сохранения + метка 'Текущая: NNNN · Пред.: NNNN'"""
-        if not getattr(self, 'save_cur_btn', None) or not self.top.winfo_exists():
-            return
-        live = self.app.live_attempts
-        idx = self._live_idx
-        cur = live[idx] if 0 <= idx < len(live) else None
-        prev = live[idx - 1] if 1 <= idx <= len(live) else None
-
-        def _set(btn, la, word):
-            if la is None:
-                btn.config(text=i18n.tr("💾 {word} —", word=word), bg='#eeeeee', fg='#999999')
-            elif la.get('saved'):
-                btn.config(text=i18n.tr("✓ {num} сохранена", num=_live_num_str(la['num'])),
-                           bg='#eeeeee', fg='#2e7d32')
-            elif la.get('queued'):
-                btn.config(text=i18n.tr("⏳ {num} запланирована", num=_live_num_str(la['num'])),
-                           bg='#ffe082', fg='black')
-            else:
-                btn.config(text=i18n.tr("💾 {word} {num}", word=word, num=_live_num_str(la['num'])),
-                           bg='#c8e6c9', fg='black')
-        _set(self.save_prev_btn, prev, i18n.tr("Пред."))
-        _set(self.save_cur_btn, cur, i18n.tr("Текущая"))
-        cur_s = _live_num_str(cur['num']) if cur else '—'
-        prev_s = _live_num_str(prev['num']) if prev else '—'
-        self._live_status_var.set(i18n.tr("Текущая: {cur} · Пред.: {prev}", cur=cur_s, prev=prev_s))
-
-    def _save_live(self, which):
-        """Клик/хоткей сохранения: 'cur' - текущая попытка, 'prev' - предыдущая.
-        Remux из UI-потока зависал плеер, поэтому здесь только помечаем попытку
-        (чекбокс в панели включается); запись на диск - пакетом после закрытия
-        плеера (_flush_live_saves_if_needed) или кнопкой «Сохранить выбранные»."""
-        live = self.app.live_attempts
-        idx = self._live_idx if which == 'cur' else self._live_idx - 1
-        if not (0 <= idx < len(live)):
-            return
-        la = live[idx]
-        if la.get('saved'):
-            return
-        la['queued'] = True
-        lv = self.app.live_vars
-        if la['num'] in lv:
-            lv[la['num']].set(True)
-        else:
-            lv[la['num']] = tk.BooleanVar(value=True)
-        self.app.need_update_attempts = True
-        self._refresh_live_ui()
-        self.app.log(i18n.tr("Попытка {attempt} отмечена к сохранению - "
-                             "запишется на диск после закрытия плеера",
-                             attempt=_live_num_str(la['num'])))
-
-    def _hotkey_save(self, event):
-        """S/Ы - сохранить текущую, A/Ф - предыдущую (учёт RU-раскладки)"""
-        ch = (event.char or '').lower()
-        if ch in ('s', 'ы'):
-            self._save_live('cur')
-        elif ch in ('a', 'ф'):
-            self._save_live('prev')
-
     def open_external(self):
         t_real = self._real_time()
         self.close()
@@ -803,10 +644,3 @@ class VideoPreviewPopup:
             pass
         if self.top.winfo_exists():
             self.top.destroy()
-        # live-режим: сохраняем пакетом всё отмеченное в плеере (S/A ставят
-        # только чекбокс - remux в UI-потоке зависал)
-        if getattr(self, '_live', False):
-            try:
-                self.app.root.after(0, self.app._flush_live_saves_if_needed)
-            except RuntimeError:
-                pass

@@ -154,13 +154,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self.candidate_vars = {}  # ключ кандидата -> tk.BooleanVar чекбокса
         self.candidates_file = None  # путь candidates.yaml, обновляется в on_output_folder_changed
         self._scan_found = 0
-        # Режим «Просмотр без сохранения»: попытки живут в памяти, на диск
-        # пишутся только превью live_NNNN.jpg; сохранение - по кнопкам в плеере
-        self.live_attempts = []  # {'num','file','start','end','thumb','saved'}
-        self.live_vars = {}  # num -> tk.BooleanVar чекбокса «сохранить»
-        self._live_lock = threading.Lock()
-        self._live_next_num = 0
-        self._live_player_opened = False
         # единая точка продолжения: режим текущего прогона и номер последней
         # закоммиченной попытки (пишутся в processing_state.yaml)
         self._run_mode = None

@@ -40,7 +40,6 @@ settings</b>.</p>
 <a href="#slowmo">Slow motion</a> ·
 <a href="#strategy">Strategies</a> ·
 <a href="#athletes">Athletes and banks</a> ·
-<a href="#live">View without saving</a> ·
 <a href="#scan">Scan</a> ·
 <a href="#player">Video player</a> ·
 <a href="#hotkeys">Hotkeys</a> ·
@@ -101,7 +100,7 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
       attempt to count (0–1). Higher — fewer false positives, but fast/distant
       entries may be missed.</td></tr>
   <tr><td>Scan step, s</td><td>1 s (choices: 1/2, 1, 2)</td><td>Sampling step when scanning for
-      candidates (manual mode and fast «👁 View»). Lower — sharper boundaries,
+      candidates (manual mode). Lower — sharper boundaries,
       a slower scan. If the file has I-frames sparser than the step, a warning
       with a recommended step appears in the log.</td></tr>
   <tr><td>Scan threshold</td><td>0.25</td><td>YOLO detection threshold during
@@ -195,22 +194,6 @@ according to the bank. Useful for getting a picture of the day before full
 processing. The bank status shows how many athletes are available for
 recognition.</p>
 
-<h2 id="live">View without saving</h2>
-<p>The <b>👁 View</b> button scans the selected files <b>without writing
-anything to disk</b>: found attempts appear as in-memory tiles and can be
-watched in the built-in player right away.</p>
-<ul>
-  <li><b>Detect athletes</b> off — fast coarse scan (samples once per «Scan
-      step, s»); on — precise splitter (slow).</li>
-  <li>In the player, the <b>💾 Save</b> buttons / keys <b>S</b> (current) and
-      <b>A</b> (previous) <b>mark</b> an attempt: a checkbox appears in the
-      panel and the button shows «⏳ queued».</li>
-  <li>Writing to disk happens <b>in a batch after the player is closed</b> —
-      only the marked attempts. Nothing marked — nothing saved.</li>
-</ul>
-<div class="tip">This is a safe way to review a shooting day: the disk stays
-clean, and only the attempts you marked go into cutting.</div>
-
 <h2 id="player">Video player</h2>
 <p>Double-click a tile to open the built-in player:</p>
 <ul>
@@ -233,8 +216,6 @@ clean, and only the attempts you marked go into cutting.</div>
   <tr><td><kbd>Space</kbd></td><td>Pause / play</td></tr>
   <tr><td><kbd>→</kbd> / <kbd>←</kbd></td><td>Seek ±5 seconds</td></tr>
   <tr><td><kbd>⇧→</kbd> / <kbd>⇧←</kbd></td><td>Next / previous attempt</td></tr>
-  <tr><td><kbd>S</kbd></td><td>In live mode: mark the current attempt for saving</td></tr>
-  <tr><td><kbd>A</kbd></td><td>In live mode: mark the previous attempt for saving</td></tr>
 </table>
 
 <h2 id="logs">Logs</h2>

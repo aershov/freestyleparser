@@ -5,7 +5,6 @@ import pytest
 import app as A
 import day_files
 import i18n
-import player
 import processing_ui as P
 import utils
 from athlete_attribution import AthleteAttribution
@@ -35,11 +34,6 @@ def test_natural_key_sorts_cameras():
     files = ['/v/CAM10.MTS', '/v/cam2.MTS', '/v/CAM1.MTS', '/v/00011.MTS']
     assert sorted(files, key=day_files.natural_key) == \
         ['/v/00011.MTS', '/v/CAM1.MTS', '/v/cam2.MTS', '/v/CAM10.MTS']
-
-
-def test_live_num_str():
-    assert player._live_num_str(5) == '0005'
-    assert player._live_num_str(12345) == '12345'
 
 
 @pytest.mark.parametrize('roi, expected', [

@@ -1,11 +1,14 @@
 """Файлы дня: выбранные исходники (блок «Файлы»), их наличие на диске,
-отметки обработки processed.yaml и выбор рабочей папки дня (📅 / 📂 /
-«Изменить»). Вынесено из app.py без изменения поведения.
+отметки обработки processed.yaml, выбор рабочей папки дня (📅 / 📂 /
+«Изменить») и переключение на неё (on_output_folder_changed: перезагрузка
+состояния дня и перерисовка панелей). Вынесено из app.py без изменения
+поведения.
 
 Чистые функции - вверху модуля (покрыты тестами), методы приложения -
 в DayFilesMixin (FreestyleParserApp наследует его). Mixin опирается на
 атрибуты и методы приложения: output_folder, selected_files, log,
-create_canvas_from_video, _apply_sources_state, on_output_folder_changed и др.
+create_canvas_from_video, _apply_sources_state, load_processing_config,
+load_candidates, load_ratings, update_attempt_thumbnails и др.
 """
 
 import calendar
@@ -666,3 +669,51 @@ class DayFilesMixin:
                 subprocess.Popen(["xdg-open", folder])
         else:
             messagebox.showerror(i18n.tr("Ошибка"), i18n.tr("Папка не найдена."))
+
+    def on_output_folder_changed(self):
+        """Переключение рабочей папки дня: состояние дня (processing.yaml,
+        кандидаты, атрибуция, рейтинги, лог) из новой папки + перерисовка."""
+        self._reset_live_state()
+        self.processing_config_file = os.path.join(self.output_folder, "processing.yaml")
+        self.candidates_file = os.path.join(self.output_folder, "candidates.yaml")
+        # Создаем выходную папку, если её нет
+        if not os.path.exists(self.output_folder):
+            os.makedirs(self.output_folder, exist_ok=True)
+
+        # Новая папка без processing.yaml - чистый лист: ROI и выбор файлов
+        # из предыдущей папки дня не переносим (камера/расстановка могли
+        # измениться, исходники относятся к другому дню)
+        fresh_folder = not os.path.exists(self.processing_config_file)
+        if fresh_folder:
+            self.roi = None
+            self._set_selected_files([])
+            self.current_video_for_roi = None
+        self.load_processing_config()
+        # Настраиваем логгер
+        if not self.logger:
+            self.setup_logger()
+        # лог дня (processing.log) - в текущую папку дня
+        if os.path.isdir(self.output_folder):
+            self._redirect_day_log()
+
+        # Загружаем кандидатов ручного режима
+        self.load_candidates()
+        self.update_cut_button_state()
+
+        # Перезагружаем маппинг из новой папки
+        self.load_athlete_mapping()
+        self._load_assignments()
+        self._load_segments()
+        
+        # Загружаем рейтинги
+        self.load_ratings()
+
+        # Обновляем интерфейс
+        self.update_athlete_list()
+        self.update_attempt_thumbnails()
+        self.update_folder_status()
+        self._render_file_list()
+        # Показываем canvas и сохранённый ROI новой рабочей папки
+        self.refresh_canvas_from_folder()
+        # «Обработать»/«Продолжить» - по точке продолжения новой папки
+        self.update_process_button_state()

@@ -98,8 +98,10 @@ class TrStr(str):
         return obj
 
 
-def tr(key, **kwargs):
-    """Перевод по ключу: tr('btn.save'). Плейсхолдеры {named} через str.format."""
+def tr(key, /, **kwargs):
+    """Перевод по ключу: tr('btn.save'). Плейсхолдеры {named} через str.format.
+    key - только позиционный: плейсхолдер {key} в строке (tr("... {key}",
+    key=...)) не конфликтует с аргументом."""
     table = _languages.get(_current, {})
     s = table.get(key)
     if s is None:

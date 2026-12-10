@@ -14,12 +14,11 @@ _load_processing_state, _get_file_duration, _mode_speed_factor и др.
 
 import logging
 import os
+import re
 import subprocess
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
-import cv2
-import numpy as np
 import yaml
 from PIL import Image, ImageTk
 
@@ -55,37 +54,32 @@ def _scan_step_from_str(text):
         return 2.0
     return 1.0
 
-def point_in_polygon(point, polygon):
-    """
-    Проверяет, находится ли точка внутри многоугольника
-    Использует алгоритм ray casting
-    """
-    x, y = point
-    n = len(polygon)
-    inside = False
-    
-    p1x, p1y = polygon[0]
-    for i in range(n + 1):
-        p2x, p2y = polygon[i % n]
-        if y > min(p1y, p2y):
-            if y <= max(p1y, p2y):
-                if x <= max(p1x, p2x):
-                    if p1y != p2y:
-                        xinters = (y - p1y) * (p2x - p1x) / (p2y - p1y) + p1x
-                    if p1x == p2x or x <= xinters:
-                        inside = not inside
-        p1x, p1y = p2x, p2y
-    
-    return inside
+_NUMBER_RE = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?')
 
-def create_polygon_mask(polygon_points, width, height):
-    """
-    Создает маску многоугольника для проверки попадания точек
-    """
-    mask = np.zeros((height, width), dtype=np.uint8)
-    polygon_array = np.array(polygon_points, dtype=np.int32)
-    cv2.fillPoly(mask, [polygon_array], 255)
-    return mask
+
+def param_number(value):
+    """Значение параметра из processing.yaml -> float или None, если это не
+    число. Приложение пишет туда только числа; иное - ручная правка файла
+    (пусто/None, текст, '2,5', true) - такое значение не применяется."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and _NUMBER_RE.fullmatch(value.strip()):
+        return float(value.strip())
+    return None
+
+
+def normalize_rect(roi):
+    """Прямоугольник ROI (x1, y1, x2, y2) в процентах -> (L, T, R, B):
+    левый верхний угол первым, как бы его ни тянули мышью (справа налево
+    или снизу вверх). Иначе L > R и вырезка кадра frame[T:B, L:R] пустая -
+    прогон падает. Нечисловые значения возвращаются как есть."""
+    roi = tuple(roi)
+    if len(roi) != 4 or not all(isinstance(v, (int, float)) for v in roi):
+        return roi
+    x1, y1, x2, y2 = roi
+    return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
 
 
 class ProcessingBlocksMixin:
@@ -268,8 +262,8 @@ class ProcessingBlocksMixin:
         self.button_process = tk.Button(control_inner, text=i18n.tr("Обработать"), command=self.start_processing)
         self.button_process.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
         self._attach_tooltip(self.button_process,
-                             i18n.tr("Найти и нарезать попытки по выбранным файлам\n"
-                                     "(стратегия - чекбоксами выше)"))
+                             i18n.tr("Обработать выбранные файлы в режиме, выбранном выше:\n"
+                                     "скан кандидатов или сохранение попыток"))
 
         # Диагностика ffmpeg/стриминга: проверяет, отдаёт ли ffmpeg I-кадры
         # для выбранных файлов (кейс v1.3.22: 0 I-кадров -> пустой прогон)
@@ -507,7 +501,7 @@ class ProcessingBlocksMixin:
     # === Параметры, слоумо и processing.yaml папки дня ===
 
     def _ui_slowmo_factor(self):
-        """Коэффициент слоумо из UI: чекбокс + комбобокс ('1/2','1/4','1/8')"""
+        """Коэффициент слоумо из UI: чекбокс + комбобокс ('1/4', '1/8')"""
         if self.slowmo_var and self.slowmo_var.get():
             try:
                 return max(2, int(self.slowmo_combo_var.get().split('/')[1]))
@@ -568,7 +562,9 @@ class ProcessingBlocksMixin:
                         if roi_data is not None:
                             if isinstance(roi_data, dict):
                                 if 'rectangle' in roi_data:
-                                    self.roi = tuple(roi_data['rectangle']) # Преобразуем обратно в tuple
+                                    # tuple + нормализация: старые файлы могли
+                                    # сохранить перевёрнутый прямоугольник
+                                    self.roi = normalize_rect(roi_data['rectangle'])
                                     self.roi_mode = "rectangle"
                                 elif 'polygon' in roi_data:
                                     raw_points = roi_data['polygon']
@@ -591,7 +587,7 @@ class ProcessingBlocksMixin:
                             # Поддержка старого формата для обратной совместимости
                             elif isinstance(roi_data, list):
                                 if len(roi_data) == 4:  # Прямоугольник (две точки: x1,y1,x2,y2)
-                                    self.roi = tuple(roi_data)  # Преобразуем обратно в tuple
+                                    self.roi = normalize_rect(roi_data)
                                     self.roi_mode = "rectangle"
                                 elif len(roi_data) > 4 and all(isinstance(point, list) and len(point) == 2 for point in roi_data):  # Многоугольник (список точек)
                                     self.roi = roi_data
@@ -605,9 +601,23 @@ class ProcessingBlocksMixin:
                     # Загружаем параметры обработки
                     if 'params' in config['processing-config']:
                         saved_params = config['processing-config']['params']
+                        if not isinstance(saved_params, dict):
+                            # «params:» без значений или не словарь (ручная правка)
+                            saved_params = {}
                         for key in self.processing_params:
                             if key in saved_params:
-                                self.processing_params[key] = float(saved_params[key])
+                                value = param_number(saved_params[key])
+                                if value is None:
+                                    # нечисловое значение не роняет открытие
+                                    # дня: берём значение по умолчанию
+                                    value = float(DEFAULT_PROCESSING_PARAMS[key])
+                                    self.log(i18n.tr("Некорректное значение параметра "
+                                                     "{key} в processing.yaml: {value} - "
+                                                     "взято значение по умолчанию {default}",
+                                                     key=key, value=saved_params[key],
+                                                     default=value),
+                                             logging.WARNING)
+                                self.processing_params[key] = value
                         self._sync_ui_from_params()
 
                     # Загружаем флаг слоумо (коэффициент из нового поля,
@@ -728,8 +738,21 @@ class ProcessingBlocksMixin:
             self.dragging = False
             self.end_x = event.x
             self.end_y = event.y
-            self.roi = (*self._canvas_pt_to_pct(self.start_x, self.start_y),
-                        *self._canvas_pt_to_pct(self.end_x, self.end_y))
+            if self.end_x == self.start_x or self.end_y == self.start_y:
+                # клик без протягивания: нулевая площадь - не область,
+                # прежняя ROI остаётся (перерисовываем: on_drag мог её стереть)
+                self.canvas.delete("roi_rectangle")
+                if self.roi and len(self.roi) == 4 \
+                        and all(isinstance(v, (int, float)) for v in self.roi):
+                    x1, y1, x2, y2 = self.roi
+                    self.canvas.create_rectangle(
+                        *self._pct_to_canvas_pt(x1, y1),
+                        *self._pct_to_canvas_pt(x2, y2),
+                        outline="red", tags="roi_rectangle")
+                return
+            self.roi = normalize_rect(
+                (*self._canvas_pt_to_pct(self.start_x, self.start_y),
+                 *self._canvas_pt_to_pct(self.end_x, self.end_y)))
             self.canvas.create_rectangle(self.start_x, self.start_y, self.end_x, self.end_y, outline="red", tags="roi_rectangle")
 
     def _roi_undo_point(self, event=None):
@@ -786,22 +809,6 @@ class ProcessingBlocksMixin:
         self.clear_roi()
         self.label_roi.config(text=i18n.tr("Выберите прямоугольную область интереса:")
                               if mode == "rectangle" else "")
-
-    def show_next_frame(self):
-        """Показывает следующий кадр из текущего видео"""
-        if not self.current_video_for_roi:
-            if self.selected_files:
-                self.current_video_for_roi = self.selected_files[0]
-            else:
-                messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Не выбраны файлы для обработки."))
-                return
-
-        # Перебираем позиции с шагом 10%
-        self.current_frame_position = (self.current_frame_position + 0.1) % 1.0
-        if self.current_frame_position < 0.1:  # Если прошли полный круг, начинаем с 10%
-            self.current_frame_position = 0.1
-
-        self.create_canvas_from_video(self.current_video_for_roi)
 
     def display_image(self, image):
         """Кадр (PIL) на канве ROI-редактора: вписан с сохранением пропорций

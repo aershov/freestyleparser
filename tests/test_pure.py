@@ -41,20 +41,56 @@ def test_live_num_str():
     assert A._live_num_str(12345) == '12345'
 
 
-SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
-
-
-@pytest.mark.parametrize('point, inside', [
-    ((5, 5), True), ((15, 5), False), ((-1, 5), False), ((5, 11), False),
+@pytest.mark.parametrize('roi, expected', [
+    ((10, 20, 90, 80), (10, 20, 90, 80)),
+    ((90, 80, 10, 20), (10, 20, 90, 80)),      # справа налево, снизу вверх
+    ((90.0, 20, 10, 80.5), (10, 20, 90.0, 80.5)),
+    ([10, 20, 90, 80], (10, 20, 90, 80)),      # list -> tuple
 ])
-def test_point_in_polygon(point, inside):
-    assert P.point_in_polygon(point, SQUARE) is inside
+def test_normalize_rect(roi, expected):
+    assert P.normalize_rect(roi) == expected
 
 
-def test_create_polygon_mask():
-    mask = P.create_polygon_mask(SQUARE, 20, 20)
-    assert mask.shape == (20, 20) and mask.dtype == np.uint8
-    assert mask[5, 5] == 255 and mask[15, 15] == 0
+class _Canvas:
+    def __init__(self):
+        self.rects = []
+
+    def delete(self, tag):
+        self.rects = []
+
+    def create_rectangle(self, *coords, **kw):
+        self.rects.append(coords)
+
+
+class _Event:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+def _roi_editor():
+    ed = P.ProcessingBlocksMixin()
+    ed.canvas = _Canvas()
+    ed._canvas_img_rect = (0, 0, 400, 200)
+    ed.roi_mode = 'rectangle'
+    ed.roi = None
+    return ed
+
+
+def test_roi_rectangle_drawn_right_to_left_is_normalized():
+    ed = _roi_editor()
+    ed.start_x, ed.start_y, ed.dragging = 300, 150, True
+    ed.on_release(_Event(100, 50))
+    assert ed.roi == (25.0, 25.0, 75.0, 75.0)
+
+
+def test_roi_click_without_drag_keeps_previous():
+    ed = _roi_editor()
+    ed.roi = (25.0, 25.0, 75.0, 75.0)
+    ed.start_x, ed.start_y, ed.dragging = 120, 80, True
+    ed.on_release(_Event(120, 80))
+    assert ed.roi == (25.0, 25.0, 75.0, 75.0)
+    assert ed.canvas.rects == [(100.0, 50.0, 300.0, 150.0)]
+    assert ed.dragging is False
 
 
 def test_is_flat_rectangle():
@@ -133,3 +169,10 @@ def test_attempt_athlete_sim_prefers_matching_sample():
     s_other = attr.attempt_athlete_sim(profile, bank_other)[0]
     assert s_same == pytest.approx(1.0)
     assert s_other < s_same
+
+
+def test_tr_placeholder_named_key():
+    """Плейсхолдер {key} не конфликтует с аргументом tr (раньше TypeError:
+    ввод нечислового параметра в UI ронял «Обработать»)."""
+    assert i18n.tr('Параметр {key}: {value}', key='scan', value='x') == \
+        'Параметр scan: x'

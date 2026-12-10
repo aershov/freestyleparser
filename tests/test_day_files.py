@@ -131,6 +131,52 @@ def test_processing_legacy_list_rectangle(day_app, tmp_path):
     assert day_app.roi_mode == 'rectangle'
 
 
+@pytest.mark.parametrize('bad', ['abc', '2,5', None, '', True, [1, 2]])
+def test_processing_non_numeric_param_falls_back_to_default(day_app, tmp_path, bad):
+    """Нечисловое значение параметра (ручная правка processing.yaml) не
+    роняет открытие дня: значение по умолчанию + запись в лог."""
+    from utils import DEFAULT_PROCESSING_PARAMS
+    write_cfg(tmp_path, {'params': {'min_pause_duration': bad,
+                                    'min_attempt_duration': '4.5',
+                                    'scan_threshold': 0.4},
+                         'roi': {'polygon': POLY}})
+    day_app.processing_params['min_pause_duration'] = 9.0  # значение прошлого дня
+    day_app.load_processing_config()
+    p = day_app.processing_params
+    assert p['min_pause_duration'] == DEFAULT_PROCESSING_PARAMS['min_pause_duration']
+    assert p['min_attempt_duration'] == 4.5  # числовая строка принимается, как раньше
+    assert p['scan_threshold'] == 0.4
+    assert day_app.roi == POLY  # остальное прочитано
+    assert any('min_pause_duration' in m for m in day_app.logs)
+
+
+def test_processing_params_empty_section(day_app, tmp_path):
+    """«params:» без значений (None) - параметры не трогаются."""
+    write(tmp_path, 'processing.yaml', """\
+        processing-config:
+          params:
+          roi_mode: polygon
+        """)
+    before = dict(day_app.processing_params)
+    day_app.load_processing_config()
+    assert day_app.processing_params == before
+
+
+def test_processing_flipped_rectangle_normalized(day_app, tmp_path):
+    """Прямоугольник, нарисованный справа налево / снизу вверх, мог попасть
+    в файл перевёрнутым (L > R, T > B) - при чтении нормализуется."""
+    write_cfg(tmp_path, {'roi': {'rectangle': [75.0, 83.0, 25.0, 20.0]},
+                         'roi_mode': 'rectangle'})
+    day_app.load_processing_config()
+    assert day_app.roi == (25.0, 20.0, 75.0, 83.0)
+    write(tmp_path, 'processing.yaml', """\
+        processing-config:
+          roi: [90, 80, 10, 20]
+        """)
+    day_app.load_processing_config()
+    assert day_app.roi == (10, 20, 90, 80)
+
+
 def test_processing_legacy_list_polygon(day_app, tmp_path):
     write_cfg(tmp_path, {'roi': POLY})
     day_app.load_processing_config()

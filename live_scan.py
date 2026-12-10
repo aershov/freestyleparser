@@ -562,10 +562,10 @@ class LiveScanMixin:
         # компактный текст: панель попыток узкая, длинная подпись обрезается
         text = i18n.tr("✂️ Нарезать")
         if n > 0:
-            srcs = [c.get('file') for c in selected] + \
-                [s.get('file') for s in self.athlete_segments
+            srcs = [self._cut_item_source(c) for c in selected] + \
+                [self._cut_item_source(s) for s in self.athlete_segments
                  if s.get('key') in sel_keys]
-            if not any(f and os.path.exists(self.get_absolute_path(f)) for f in srcs):
+            if not any(f and os.path.exists(f) for f in srcs):
                 btn.config(state=tk.DISABLED, text=i18n.tr("✂️ Нет исходников"))
                 return
             try:
@@ -584,6 +584,13 @@ class LiveScanMixin:
             btn.config(state=tk.NORMAL, text=text)
         else:
             btn.config(state=tk.DISABLED, text=text)
+
+    def _cut_item_source(self, it):
+        """Абсолютный путь исходника разметки или сегмента скана. У
+        сегмента 'file' - только имя файла (для подписи), полный путь - в
+        'source'; у кандидата 'file' - уже абсолютный путь."""
+        src = it.get('source') or it.get('file') or ''
+        return self.get_absolute_path(src) if src else ''
 
     def cut_selected_candidates(self):
         """Нарезает выбранных кандидатов (точный анализ) и сегменты скана
@@ -630,7 +637,7 @@ class LiveScanMixin:
                                for c in self.candidates if c['status'] == 'cut']
             items = [('cand', c) for c in selected] + \
                 [('seg', s) for s in (selected_segs or [])]
-            items.sort(key=lambda kv: (kv[1].get('file', kv[1].get('source', '')),
+            items.sort(key=lambda kv: (self._cut_item_source(kv[1]),
                                        float(kv[1].get('start', 0))))
             number = self._next_attempt_number()
             store = self._load_profile_store()
@@ -646,7 +653,7 @@ class LiveScanMixin:
                                      done=i, total=total, remaining=remaining),
                              logging.WARNING)
                     break
-                src = it.get('file') or it.get('source')
+                src = self._cut_item_source(it)
                 start = float(it.get('start', 0))
                 end = float(it.get('end', 0))
                 if any(f == src and max(s, start) < min(e, end)

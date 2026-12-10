@@ -2,6 +2,7 @@
 туда-обратно, «выбрать все» сегментов по фильтру. Методы LiveScanMixin
 вызываются на заглушке приложения без окна."""
 import os
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -117,3 +118,64 @@ def test_select_all_segments_by_filter(live, filt, expected):
     assert live.selected_segments == expected
     live._select_all_segments(False)
     assert live.selected_segments == set()
+
+
+class _Btn:
+    def __init__(self):
+        self.cfg = {}
+
+    def winfo_exists(self):
+        return True
+
+    def config(self, **kw):
+        self.cfg.update(kw)
+
+
+def _segment(live, key, src):
+    return {'key': key, 'file': os.path.basename(src), 'source': src,
+            'start': 2.0, 'end': 4.0, 'thumb_t': 3.0}
+
+
+def test_cut_segments_use_full_source_path(live, tmp_path, monkeypatch):
+    """Сегмент скана режется из полного пути 'source', а не из имени
+    файла 'file' (иначе ffmpeg получает голое имя и падает)."""
+    srcdir = tmp_path / 'card'
+    srcdir.mkdir()
+    src = str(srcdir / 'cam.MTS')
+    open(src, 'wb').close()
+    cut = []
+    monkeypatch.setitem(sys.modules, 'splitter', SimpleNamespace(
+        AttemptInfo=lambda src, start, end, number, *a, **k:
+            SimpleNamespace(source_video=src, start=start, end=end, number=number)))
+    live.athlete_segments = [_segment(live, 'k1', src)]
+    live.selected_segments = {'k1'}
+    live._segment_profiles = {}
+    live.athlete_mapping = {}
+    live.processing = True
+    live.cut_running = True
+    live.scan_running = False
+    live.processing_params = {}
+    live.root = SimpleNamespace(after=lambda ms, fn: None)
+    live._next_attempt_number = lambda: 1
+    live._load_profile_store = lambda: {}
+    live._save_profile_store = lambda store: None
+    live._save_segments = lambda: None
+    live.refresh_auto_assignments = lambda store=None: None
+    live.update_athlete_list = lambda: None
+    live._cut_attempt_now = lambda info: cut.append(info.source_video) or True
+
+    live.button_cut_selected = _Btn()
+    live.update_cut_button_state()
+    assert live.button_cut_selected.cfg['state'] == 'normal'
+
+    live._cut_candidates_thread([], list(live.athlete_segments))
+    assert cut == [src]
+    assert live.athlete_segments[0]['cut_as'] == '0001.mp4'
+
+
+def test_cut_button_no_sources(live):
+    live.athlete_segments = [_segment(live, 'k1', '/nowhere/cam.MTS')]
+    live.selected_segments = {'k1'}
+    live.button_cut_selected = _Btn()
+    live.update_cut_button_state()
+    assert live.button_cut_selected.cfg['state'] == 'disabled'

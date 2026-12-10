@@ -2,6 +2,8 @@
 
 **English** · [Русский](README.md)
 
+![FreestyleParser: attempts cut from one training session](docs/img/main-window.jpg)
+
 **A desktop app that finds your freestyle kayaking attempts in training videos and cuts them out, straight from the camera's memory card, so you can review your technique instead of scrubbing through hours of footage.**
 
 Many paddlers never review their rides because cutting a session into attempts takes hours. FreestyleParser watches the wave for you: you outline the spot where tricks happen, press Process, and get one short clip per attempt, ready to watch, rate and sort by athlete.
@@ -44,17 +46,18 @@ chmod +x FreestyleParser-linux-x64
 
 ## How it works in 5 steps
 
-<!-- Screenshots go to docs/img/ (optimized PNG/JPG, under ~300 KB each).
-     Uncomment the image lines once the files exist. -->
+<!-- Screenshots live in docs/img/ (optimized PNG/JPG, under ~300 KB each).
+     Commented lines are frames still to be captured. -->
 
 1. **Pick a day folder and the videos.** Click 📅 to choose where clips will be saved, then **Select files** and pick the videos right on the memory card.
    <!-- ![Files selected from the memory card](docs/img/01-files.png) -->
 2. **Outline the region of interest.** Mark a rectangle or a polygon around the spot where the tricks happen (double-click finishes a polygon). Only this zone is watched.
-   <!-- ![Region of interest drawn on a frame](docs/img/02-roi.png) -->
+   <br><img src="docs/img/region-of-interest.jpg" alt="Region of interest drawn on a frame" width="420">
 3. **Press Process.** The app scans keyframes only, so it is fast even from a slow card. Progress and time left are shown under the bar.
+   <br><img src="docs/img/processing-settings.jpg" alt="Processing settings" width="420">
    <!-- ![Processing in progress](docs/img/03-processing.png) -->
 4. **Watch your attempts.** Each attempt appears as a tile. Double-click opens the built-in player; rate rides with 👍/👎 and filter by rating.
-   <!-- ![Attempt tiles with ratings](docs/img/04-attempts.png) -->
+   <br><img src="docs/img/player.jpg" alt="Built-in player" width="600">
 5. **Sort by athlete.** Assign attempts to athletes on the Athletes tab. After a few confirmations the app starts recognizing them automatically.
    <!-- ![Attempts assigned to athletes](docs/img/05-athletes.png) -->
 

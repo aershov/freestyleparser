@@ -180,28 +180,10 @@ class WindowUiMixin:
         widget.bind('<Leave>', leave)
 
     def _bind_tooltip(self, widget, text):
-        """Простой tooltip при наведении."""
-        tip_win = {'w': None}
-
-        def enter(_):
-            if tip_win['w']:
-                return
-            x = widget.winfo_rootx() + 10
-            y = widget.winfo_rooty() + widget.winfo_height() + 5
-            w = tk.Toplevel(widget)
-            w.wm_overrideredirect(True)
-            w.wm_geometry(f"+{x}+{y}")
-            tk.Label(w, text=text, bg='#ffffe0', relief=tk.SOLID, bd=1,
-                     font=('Arial', 9), justify=tk.LEFT).pack()
-            tip_win['w'] = w
-
-        def leave(_):
-            if tip_win['w']:
-                tip_win['w'].destroy()
-                tip_win['w'] = None
-
-        widget.bind('<Enter>', enter)
-        widget.bind('<Leave>', leave)
+        """Прежнее имя для подсказок плиток/чипов атлетов - та же
+        реализация, что _attach_tooltip (раньше была второй копией без
+        перевода TrStr и со сдвигом на пару пикселей)."""
+        self._attach_tooltip(widget, text)
 
     # === Панель «Логи» ===
 

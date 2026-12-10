@@ -179,3 +179,15 @@ def test_cut_button_no_sources(live):
     live.button_cut_selected = _Btn()
     live.update_cut_button_state()
     assert live.button_cut_selected.cfg['state'] == 'disabled'
+
+
+def test_candidate_num_after_clearing_pending(live):
+    """После очистки ненарезанных новый номер - после максимального
+    оставшегося: превью нарезанной разметки не перезаписывается."""
+    for s in (1.0, 10.0, 20.0):
+        live.on_candidate_found(_attempt('/v/a.MTS', s, s + 5))
+    live.candidates[2]['status'] = 'cut'
+    live.candidates = [c for c in live.candidates if c['status'] != 'pending']
+    live.on_candidate_found(_attempt('/v/a.MTS', 40.0, 45.0))
+    assert [c['num'] for c in live.candidates] == [3, 4]
+    assert live.candidates[1]['thumbnail'].endswith('cand_004.jpg')

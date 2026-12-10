@@ -484,7 +484,10 @@ class LiveScanMixin:
                 if c['file'] == attempt.source_video and \
                         max(c['start'], attempt.start) < min(c['end'], attempt.end):
                     return self.processing  # дубль области - пропускаем
-            idx = len(self.candidates) + 1
+            # max+1, а не len+1: после очистки ненарезанных номер не должен
+            # совпасть с оставшимися (иначе перезапишется их cand_NNN.jpg)
+            idx = max((self._candidate_num(c) for c in self.candidates),
+                      default=0) + 1
             thumb_path = os.path.join(self.output_folder, f"cand_{idx:03d}.jpg")
             cand = {
                 'file': attempt.source_video,

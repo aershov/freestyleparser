@@ -466,10 +466,7 @@ class AttemptsGridMixin:
             if not os.path.exists(thumb) and os.path.exists(video):
                 self.generate_thumbnail(video, thumb)
         self._thumb_gen_running = False
-        try:
-            self.root.after(0, self._refresh_after_thumbs)
-        except RuntimeError:
-            pass
+        self.post_ui(self._refresh_after_thumbs)
 
     def _winfo_exists_safe(self):
         try:
@@ -550,8 +547,9 @@ class AttemptsGridMixin:
         показывает предупреждение и возвращает True. Экспорт/удаление/
         регенерация превью в это время недопустимы: их воркер в конце
         сбрасывает processing (останавливая идущий прогон), а удаление
-        сбрасывает точку продолжения."""
-        if self.processing:
+        сбрасывает точку продолжения. Поток прошлой задачи, ещё
+        дорабатывающий после «Стоп», - тоже занятость."""
+        if self.processing or self._worker_alive():
             messagebox.showinfo(i18n.tr("Информация"),
                                 i18n.tr("Идёт обработка - дождитесь завершения."))
             return True
@@ -581,8 +579,7 @@ class AttemptsGridMixin:
         self._export_names = names
         self._export_dst = dst
         self.processing = True
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         self._start_worker(self._export_worker)
 
     def _export_worker(self):
@@ -616,7 +613,7 @@ class AttemptsGridMixin:
             self.log(i18n.tr("Ошибка экспорта: {err}", err=e), logging.ERROR)
         finally:
             self.processing = False
-            self.root.after(0, lambda: self._after_worker_ui(False))
+            self.post_ui(lambda: self._after_worker_ui(False))
 
     def _reveal_in_finder(self, path):
         """Открывает папку в системном файловом менеджере."""

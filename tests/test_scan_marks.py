@@ -156,6 +156,7 @@ def test_cut_segments_use_full_source_path(marks, tmp_path, monkeypatch):
     marks.scan_running = False
     marks.processing_params = {}
     marks.root = SimpleNamespace(after=lambda ms, fn: None)
+    marks.post_ui = lambda fn: None
     marks._next_attempt_number = lambda: 1
     marks._load_profile_store = lambda: {}
     marks._save_profile_store = lambda store: None

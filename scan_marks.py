@@ -13,8 +13,8 @@ _after_worker_ui, _save_attempt_still, _cut_attempt_now,
 _estimate_output_bytes и др.
 
 Атрибуция атлетов (чип/подтверждение сегмента, confirm_segment,
-_on_segment_select, обёртки _registry_*/_segments_*/_auto_assign_*) и
-обработка с воркерами (process_*) остаются в app.py.
+_on_segment_select, обёртки _registry_*/_segments_*/_auto_assign_*)
+остаются в app.py; обработка с воркерами (process_*) - в processing_run.py.
 """
 
 import logging
@@ -177,8 +177,7 @@ class ScanMarksMixin:
         self._active_slowmo_factor = self._ui_slowmo_factor()
         self.cut_running = True
         self.processing = True
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         self._progress_percent = 0.0
         self.progress_var.set(0)
         self.log(i18n.tr("Нарезка {n} разметок, слоумо "
@@ -276,8 +275,8 @@ class ScanMarksMixin:
             self.selected_segments.clear()
             self.need_update_attempts = True
             self.need_update_segments = True
-            self.root.after(0, lambda: self._after_worker_ui(still_busy))
-            self.root.after(0, self.update_athlete_list)
+            self.post_ui(lambda: self._after_worker_ui(still_busy))
+            self.post_ui(self.update_athlete_list)
 
     def clear_pending_candidates(self):
         """Удаляет всех неподтверждённых (ненарезанных) кандидатов - для чистого

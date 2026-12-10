@@ -49,6 +49,12 @@ class FakeGridApp(G.AttemptsGridMixin):
     def _start_worker(self, target):
         self.workers.append(target)
 
+    def _worker_alive(self):
+        return False
+
+    def _lock_run_buttons(self):
+        pass
+
     def save_athlete_mapping(self):
         pass
 

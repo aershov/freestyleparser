@@ -177,8 +177,7 @@ class ScanMarksMixin:
         self._active_slowmo_factor = self._ui_slowmo_factor()
         self.cut_running = True
         self.processing = True
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         self._progress_percent = 0.0
         self.progress_var.set(0)
         self.log(i18n.tr("Нарезка {n} разметок, слоумо "

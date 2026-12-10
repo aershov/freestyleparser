@@ -1346,8 +1346,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         if self._warn_if_busy():
             return
         self.processing = True
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         self._start_worker(self.regenerate_all_thumbnails)
 
     def start_bank_detection(self):

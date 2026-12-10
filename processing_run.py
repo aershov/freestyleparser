@@ -356,6 +356,13 @@ class ProcessingRunMixin:
     def start_processing(self, force_restart=False):
         """Запускает обработку видео. force_restart - «Начать заново»:
         точка продолжения и журнал попыток сбрасываются, нарезка с №1."""
+        # защита от второго воркера: идёт прогон/скан/нарезка или прошлый
+        # поток ещё дорабатывает после «Стоп» (кнопка «Заново» видна и во
+        # время прогона, запущенного «Продолжить»)
+        if self._run_busy():
+            messagebox.showinfo(i18n.tr("Информация"),
+                                i18n.tr("Идёт обработка - дождитесь завершения."))
+            return
 
         self._sync_params_from_ui()
         # на случай, если папка по умолчанию, надо добавить проверку и делать это только если output_folder не exists
@@ -418,8 +425,7 @@ class ProcessingRunMixin:
                                  "можно будет продолжить после освобождения",
                                  free=free, need=need), logging.WARNING)
         self._active_slowmo_factor = self._ui_slowmo_factor()
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         if not resumed:
             # при «Продолжить» бар стартует с сохранённого процента
             self._progress_percent = 0.0
@@ -450,7 +456,28 @@ class ProcessingRunMixin:
                          logging.ERROR)
                 self.processing = False
                 self.post_ui(lambda: self._after_worker_ui(False))
-        threading.Thread(target=run, daemon=True).start()
+        self._worker_thread = threading.Thread(target=run, daemon=True)
+        self._worker_thread.start()
+
+    def _worker_alive(self):
+        """Поток последнего _start_worker ещё работает (после «Стоп» он
+        может дорабатывать: дорезать очередь, сохранить итоги)."""
+        t = getattr(self, '_worker_thread', None)
+        return t is not None and t.is_alive()
+
+    def _run_busy(self):
+        """Идёт любая фоновая работа с кнопками обработки."""
+        return bool(self.processing or self.scan_running or self.cut_running
+                    or self._worker_alive())
+
+    def _lock_run_buttons(self):
+        """Старт фоновой задачи: «Обработать» и «⟲ Заново» недоступны до
+        _after_worker_ui (реального конца потока), «Стоп» доступен."""
+        self.button_process.config(state=tk.DISABLED)
+        restart = getattr(self, 'button_restart', None)
+        if restart is not None:
+            restart.config(state=tk.DISABLED)
+        self.button_stop.config(state=tk.NORMAL)
 
     def stop_processing(self):
         if not self.processing:
@@ -467,6 +494,9 @@ class ProcessingRunMixin:
         """Обновляет кнопки после завершения задачи; если работают другие - не трогаем."""
         if not still_busy:
             self.button_process.config(state=tk.NORMAL)
+            restart = getattr(self, 'button_restart', None)
+            if restart is not None:
+                restart.config(state=tk.NORMAL)
             self.button_stop.config(state=tk.DISABLED)
             self._progress_file_t0 = None
             if hasattr(self, 'progress_info_var'):

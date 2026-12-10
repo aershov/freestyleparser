@@ -547,8 +547,9 @@ class AttemptsGridMixin:
         показывает предупреждение и возвращает True. Экспорт/удаление/
         регенерация превью в это время недопустимы: их воркер в конце
         сбрасывает processing (останавливая идущий прогон), а удаление
-        сбрасывает точку продолжения."""
-        if self.processing:
+        сбрасывает точку продолжения. Поток прошлой задачи, ещё
+        дорабатывающий после «Стоп», - тоже занятость."""
+        if self.processing or self._worker_alive():
             messagebox.showinfo(i18n.tr("Информация"),
                                 i18n.tr("Идёт обработка - дождитесь завершения."))
             return True
@@ -578,8 +579,7 @@ class AttemptsGridMixin:
         self._export_names = names
         self._export_dst = dst
         self.processing = True
-        self.button_process.config(state=tk.DISABLED)
-        self.button_stop.config(state=tk.NORMAL)
+        self._lock_run_buttons()
         self._start_worker(self._export_worker)
 
     def _export_worker(self):

@@ -126,3 +126,63 @@ def test_cut_error_does_not_block_file_commit(app):
                      P._FileDone(0, app.selected_files[0])])
     assert app.processed == [('a.mp4', 'attempts')]
     assert any('ffmpeg упал' in m for m in app.logs)
+
+
+class _Btn:
+    def __init__(self):
+        self.cfg = {}
+
+    def config(self, **kw):
+        self.cfg.update(kw)
+
+
+class _StartApp(_App):
+    """Заглушка для start_processing: всё, что дальше проверки занятости,
+    не должно вызываться."""
+
+    def __init__(self, folder):
+        super().__init__(folder, ['a.mp4'])
+        self.processing = False
+        self.scan_running = False
+        self.cut_running = False
+        self.calls = []
+        self.button_process = _Btn()
+        self.button_restart = _Btn()
+        self.button_stop = _Btn()
+
+    def _sync_params_from_ui(self):
+        self.calls.append('sync')
+
+
+def test_start_refused_while_old_worker_finishes(tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr(P.messagebox, 'showinfo', lambda t, m: shown.append(m))
+    app = _StartApp(tmp_path)
+    app._worker_thread = SimpleNamespace(is_alive=lambda: True)  # после «Стоп»
+    app.start_processing(force_restart=True)
+    assert app.calls == []
+    assert shown == ['Идёт обработка - дождитесь завершения.']
+
+
+@pytest.mark.parametrize('flag', ['processing', 'scan_running', 'cut_running'])
+def test_start_refused_while_busy(tmp_path, monkeypatch, flag):
+    monkeypatch.setattr(P.messagebox, 'showinfo', lambda t, m: None)
+    app = _StartApp(tmp_path)
+    setattr(app, flag, True)
+    app.start_processing()
+    assert app.calls == []
+
+
+def test_run_buttons_lock_and_release(tmp_path):
+    app = _StartApp(tmp_path)
+    app._lock_run_buttons()
+    assert app.button_process.cfg['state'] == 'disabled'
+    assert app.button_restart.cfg['state'] == 'disabled'
+    assert app.button_stop.cfg['state'] == 'normal'
+    app.update_process_button_state = lambda: None
+    app._apply_sources_state = lambda: None
+    app.update_cut_button_state = lambda: None
+    app._after_worker_ui(False)
+    assert app.button_process.cfg['state'] == 'normal'
+    assert app.button_restart.cfg['state'] == 'normal'
+    assert app.button_stop.cfg['state'] == 'disabled'

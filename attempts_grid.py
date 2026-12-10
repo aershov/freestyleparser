@@ -466,10 +466,7 @@ class AttemptsGridMixin:
             if not os.path.exists(thumb) and os.path.exists(video):
                 self.generate_thumbnail(video, thumb)
         self._thumb_gen_running = False
-        try:
-            self.root.after(0, self._refresh_after_thumbs)
-        except RuntimeError:
-            pass
+        self.post_ui(self._refresh_after_thumbs)
 
     def _winfo_exists_safe(self):
         try:
@@ -616,7 +613,7 @@ class AttemptsGridMixin:
             self.log(i18n.tr("Ошибка экспорта: {err}", err=e), logging.ERROR)
         finally:
             self.processing = False
-            self.root.after(0, lambda: self._after_worker_ui(False))
+            self.post_ui(lambda: self._after_worker_ui(False))
 
     def _reveal_in_finder(self, path):
         """Открывает папку в системном файловом менеджере."""

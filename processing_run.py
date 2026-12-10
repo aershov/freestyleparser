@@ -139,10 +139,7 @@ class ProcessingRunMixin:
                 self.log(i18n.tr("Проба скорости не удалась: {e}", e=e), logging.WARNING)
             self._probe_data_val = comp
             self._probe_data_running = False
-            try:
-                self.root.after(0, self._update_strategy_hint)
-            except RuntimeError:
-                pass
+            self.post_ui(self._update_strategy_hint)
 
         threading.Thread(target=_do, daemon=True).start()
         return None
@@ -431,7 +428,7 @@ class ProcessingRunMixin:
                 self.log(i18n.tr("Ошибка потока обработки: {err}", err=traceback.format_exc()),
                          logging.ERROR)
                 self.processing = False
-                self.root.after(0, lambda: self._after_worker_ui(False))
+                self.post_ui(lambda: self._after_worker_ui(False))
         threading.Thread(target=run, daemon=True).start()
 
     def stop_processing(self):
@@ -601,8 +598,8 @@ class ProcessingRunMixin:
             self.scan_running = False
             self.processing = self.cut_running
             still_busy = self.processing
-            self.root.after(0, lambda: self._after_worker_ui(still_busy))
-            self.root.after(0, self.update_attempt_thumbnails)
+            self.post_ui(lambda: self._after_worker_ui(still_busy))
+            self.post_ui(self.update_attempt_thumbnails)
 
     def process_attempts(self):
         """Стратегия 'Попытки (атриб.)': сплиттер попыток (YOLO-seg + трекинг),
@@ -775,9 +772,9 @@ class ProcessingRunMixin:
                 except Exception:
                     pass
             self.processing = False
-            self.root.after(0, lambda: self._after_worker_ui(False))
-            self.root.after(0, self.update_attempt_thumbnails)
-            self.root.after(0, self.update_athlete_list)
+            self.post_ui(lambda: self._after_worker_ui(False))
+            self.post_ui(self.update_attempt_thumbnails)
+            self.post_ui(self.update_athlete_list)
 
     def process_athlete_scan(self):
         """Стратегия 'Скан атлетов': тот же keyframe-сплиттер, но БЕЗ нарезки

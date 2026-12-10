@@ -276,8 +276,8 @@ class ScanMarksMixin:
             self.selected_segments.clear()
             self.need_update_attempts = True
             self.need_update_segments = True
-            self.root.after(0, lambda: self._after_worker_ui(still_busy))
-            self.root.after(0, self.update_athlete_list)
+            self.post_ui(lambda: self._after_worker_ui(still_busy))
+            self.post_ui(self.update_athlete_list)
 
     def clear_pending_candidates(self):
         """Удаляет всех неподтверждённых (ненарезанных) кандидатов - для чистого

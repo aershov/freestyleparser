@@ -86,6 +86,9 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
 
     def __init__(self, root):
         self.root = root
+        # очереди рабочие потоки -> главный поток (лог, вызовы UI): до
+        # запуска любых потоков
+        self._init_ui_queues()
         self.root.title(i18n.tr("app.title", version=APP_VERSION))
         self.root.geometry("1605x900")
 
@@ -161,6 +164,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
 
         # Создаем интерфейс
         self.setup_ui()
+        self._start_ui_pump()
         self._setup_window_icon()
         if os.path.exists(self.output_folder):
             self.on_output_folder_changed()
@@ -1334,8 +1338,8 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
             self.log(i18n.tr("Ошибка регенерации превью: {err}", err=e), logging.ERROR)
         finally:
             self.processing = False
-            self.root.after(0, lambda: self._after_worker_ui(False))
-            self.root.after(0, self.update_attempt_thumbnails)
+            self.post_ui(lambda: self._after_worker_ui(False))
+            self.post_ui(self.update_attempt_thumbnails)
 
     def start_thumbnail_regeneration(self):
         """Кнопка 'Обновить превью': блокирует кнопки и запускает воркер."""

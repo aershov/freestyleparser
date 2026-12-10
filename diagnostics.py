@@ -13,6 +13,7 @@ APP_VERSION (атрибут класса приложения - версия в 
 import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -22,10 +23,73 @@ import i18n
 from utils import get_ffmpeg_path, get_ffprobe_path, open_capture
 
 MAX_LOG_LINES = 200
+# Период выгрузки очередей (лог, вызовы UI из рабочих потоков) в главном
+# потоке, мс
+UI_PUMP_MS = 50
 
 
 class DiagnosticsMixin:
     """Логгер, log() и диагностика ffmpeg/исходников (см. docstring модуля)."""
+
+    # === Очереди рабочие потоки -> главный поток ===
+    # Tk нельзя трогать из рабочих потоков: root.after из чужого потока
+    # ждёт главный поток, и если главный в этот момент сам пишет в лог
+    # (ждёт lock хендлера, занятый рабочим), оба висят навсегда - кейс
+    # «зависание после Стоп». Поэтому рабочие потоки только кладут в
+    # очереди, главный выгружает их по таймеру.
+
+    def _init_ui_queues(self):
+        """Очереди строк лога и вызовов UI. Вызывать в __init__ до
+        запуска любых потоков."""
+        self._log_queue = queue.Queue()
+        self._ui_calls = queue.Queue()
+
+    def post_ui(self, fn):
+        """Выполнить fn в главном потоке (безопасно из любого потока)."""
+        self._ui_calls.put(fn)
+
+    def _start_ui_pump(self):
+        """Запуск таймера выгрузки очередей (после setup_ui)."""
+        self.root.after(UI_PUMP_MS, self._pump_ui)
+
+    def _pump_ui(self):
+        """Главный поток: строки лога - в панель «Логи», затем отложенные
+        вызовы UI. Таймер живёт и при ошибке внутри вызова."""
+        try:
+            lines = []
+            while True:
+                try:
+                    lines.append(self._log_queue.get_nowait())
+                except queue.Empty:
+                    break
+            if lines:
+                self._append_log_lines(lines)
+            while True:
+                try:
+                    fn = self._ui_calls.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    fn()
+                except Exception as e:
+                    print(f"Ошибка отложенного вызова UI: {e}")
+        except tk.TclError:
+            return  # окно закрыто
+        try:
+            self.root.after(UI_PUMP_MS, self._pump_ui)
+        except (tk.TclError, RuntimeError):
+            pass
+
+    def _append_log_lines(self, lines):
+        """Дописывает строки в панель логов, держит не больше MAX_LOG_LINES."""
+        text = self.log_text
+        text.configure(state='normal')
+        text.insert(tk.END, '\n'.join(lines) + '\n')
+        total = int(text.index('end-1c').split('.')[0])
+        if total > MAX_LOG_LINES:
+            text.delete('1.0', f'{total - MAX_LOG_LINES}.0')
+        text.see(tk.END)
+        text.configure(state='disabled')
 
     def setup_logger(self):
         """Настройка логгера"""
@@ -198,26 +262,15 @@ class DiagnosticsMixin:
 
 
 class GuiLogHandler(logging.Handler):
-    """Обработчик логов для GUI"""
+    """Обработчик логов для GUI: только кладёт строку в очередь приложения
+    (вызывается под lock хендлера из любого потока - никаких вызовов Tk
+    здесь), в панель её переносит главный поток (_pump_ui)."""
     def __init__(self, app):
         super().__init__()
         self.app = app
 
     def emit(self, record):
-        msg = self.format(record)
         try:
-            self.app.root.after(0, lambda: self._append_log(msg))
-        except RuntimeError:
-            pass
-
-    def _append_log(self, msg):
-        self.app.log_text.configure(state='normal')
-        self.app.log_text.insert(tk.END, msg + '\n')
-
-        # Ограничиваем количество строк
-        lines = self.app.log_text.get('1.0', tk.END).splitlines()
-        if len(lines) > MAX_LOG_LINES:
-            self.app.log_text.delete('1.0', f'{len(lines) - MAX_LOG_LINES + 1}.0')
-
-        self.app.log_text.see(tk.END)
-        self.app.log_text.configure(state='disabled')
+            self.app._log_queue.put(self.format(record))
+        except Exception:
+            self.handleError(record)

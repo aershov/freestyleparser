@@ -106,15 +106,74 @@ def processed_path(folder):
 
 
 def load_processed(path):
-    """{basename исходника: {'strategy', 'when'}} из processed.yaml;
-    нет файла / битый файл - пустой словарь."""
+    """{ключ исходника: {'strategy', 'when'}} из processed.yaml (ключ -
+    см. processed_key); нет файла / битый файл / не словарь - пустой
+    словарь."""
     if os.path.exists(path):
         try:
             with open(path, 'r', encoding='utf-8') as fh:
-                return yaml.safe_load(fh) or {}
+                data = yaml.safe_load(fh)
+            return data if isinstance(data, dict) else {}
         except Exception:
             pass
     return {}
+
+
+# Ключ отметки processed.yaml - «имя|размер в байтах» (например
+# '00011.MTS|1048576'): одноимённые файлы с разных карт различаются,
+# а от точки монтирования (/Volumes/LUMIX vs «LUMIX 1») ключ не зависит.
+# Старые отметки - просто имя файла: читаются как отметка для любого
+# файла с этим именем.
+_KEY_SEP = '|'
+
+
+def processed_key(path):
+    """Ключ отметки для исходника path. Размер не узнать (файла нет на
+    диске) - None: новую отметку не поставить, искать только по имени."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    return f"{os.path.basename(path)}{_KEY_SEP}{size}"
+
+
+def processed_mark(data, path):
+    """Отметка исходника path из словаря processed.yaml или None.
+    Сначала ключ «имя|размер», затем старая запись по имени файла.
+    Файла нет на диске - отметка по имени: «имя|любой размер» или
+    старая запись."""
+    base = os.path.basename(path)
+    key = processed_key(path)
+    if key is not None:
+        mark = data.get(key)
+        return mark if mark is not None else data.get(base)
+    if base in data:
+        return data[base]
+    prefix = base + _KEY_SEP
+    for k, mark in data.items():
+        if isinstance(k, str) and k.startswith(prefix):
+            return mark
+    return None
+
+
+def drop_processed_marks(data, path):
+    """Удаляет из data отметки исходника path: ключ «имя|размер» и старую
+    запись по имени. Файла нет на диске - все «имя|*». True, если что-то
+    удалено."""
+    base = os.path.basename(path)
+    key = processed_key(path)
+    if key is not None:
+        keys = [key, base]
+    else:
+        prefix = base + _KEY_SEP
+        keys = [base] + [k for k in data
+                         if isinstance(k, str) and k.startswith(prefix)]
+    changed = False
+    for k in keys:
+        if k in data:
+            del data[k]
+            changed = True
+    return changed
 
 
 class DatePicker(tk.Toplevel):
@@ -344,7 +403,8 @@ class DayFilesMixin:
             exists = os.path.exists(f)
             self.listbox_files.insert(tk.END,
                                       base + ('' if exists else i18n.tr('  (нет файла)')))
-            if not exists or (partial_work and base not in processed
+            if not exists or (partial_work
+                              and processed_mark(processed, f) is None
                               and not self._file_is_done(base)):
                 self.listbox_files.itemconfig(i, fg='#d32f2f')
         self._apply_sources_state()
@@ -418,15 +478,9 @@ class DayFilesMixin:
         return processed_path(self.output_folder)
 
     def _load_processed(self):
-        """{basename исходника: {'strategy', 'when'}} - что уже обработано
-        в текущей папке (любой стратегией)."""
+        """{ключ исходника: {'strategy', 'when'}} - что уже обработано
+        в текущей папке (любой стратегией); ключ - processed_key."""
         return load_processed(self._processed_file())
-
-    def _is_processed(self, video_path, strategy):
-        """Файл уже полностью обработан этой стратегией (отметка в
-        processed.yaml ставится только после успешного прогона файла)."""
-        mark = self._load_processed().get(os.path.basename(video_path))
-        return bool(mark and mark.get('strategy') == strategy)
 
     def _clear_processed_marks(self):
         """Снимает отметки processed.yaml для выбранных файлов
@@ -434,9 +488,7 @@ class DayFilesMixin:
         data = self._load_processed()
         changed = False
         for f in self.selected_files:
-            base = os.path.basename(f)
-            if base in data:
-                del data[base]
+            if drop_processed_marks(data, f):
                 changed = True
         if not changed:
             return
@@ -451,9 +503,14 @@ class DayFilesMixin:
 
     def _mark_processed(self, video_path, strategy):
         """Отмечает исходник обработанным (после успешного прогона файла).
-        Атомарная запись: обрыв питания не оставит битый yaml."""
+        Атомарная запись: обрыв питания не оставит битый yaml.
+        Ключ - «имя|размер»; старая запись по имени не трогается (она
+        может относиться к одноимённому файлу с другой карты)."""
+        # файл пропал сразу после прогона (вынули флешку) - размер не
+        # узнать, отметка по одному имени (как в старом формате)
+        key = processed_key(video_path) or os.path.basename(video_path)
         data = self._load_processed()
-        data[os.path.basename(video_path)] = {
+        data[key] = {
             'strategy': strategy,
             'when': datetime.datetime.now().isoformat(timespec='seconds')}
         try:

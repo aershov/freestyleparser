@@ -13,8 +13,8 @@ _after_worker_ui, _save_attempt_still, _cut_attempt_now,
 _estimate_output_bytes и др.
 
 Атрибуция атлетов (чип/подтверждение сегмента, confirm_segment,
-_on_segment_select, обёртки _registry_*/_segments_*/_auto_assign_*) и
-обработка с воркерами (process_*) остаются в app.py.
+_on_segment_select, обёртки _registry_*/_segments_*/_auto_assign_*)
+остаются в app.py; обработка с воркерами (process_*) - в processing_run.py.
 """
 
 import logging

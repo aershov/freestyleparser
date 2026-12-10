@@ -185,3 +185,10 @@ def test_attempt_athlete_sim_prefers_matching_sample():
     s_other = attr.attempt_athlete_sim(profile, bank_other)[0]
     assert s_same == pytest.approx(1.0)
     assert s_other < s_same
+
+
+def test_tr_placeholder_named_key():
+    """Плейсхолдер {key} не конфликтует с аргументом tr (раньше TypeError:
+    ввод нечислового параметра в UI ронял «Обработать»)."""
+    assert i18n.tr('Параметр {key}: {value}', key='scan', value='x') == \
+        'Параметр scan: x'

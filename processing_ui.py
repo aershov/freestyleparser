@@ -14,6 +14,7 @@ _load_processing_state, _get_file_duration, _mode_speed_factor и др.
 
 import logging
 import os
+import re
 import subprocess
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -54,6 +55,22 @@ def _scan_step_from_str(text):
     if text == '2':
         return 2.0
     return 1.0
+
+_NUMBER_RE = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?')
+
+
+def param_number(value):
+    """Значение параметра из processing.yaml -> float или None, если это не
+    число. Приложение пишет туда только числа; иное - ручная правка файла
+    (пусто/None, текст, '2,5', true) - такое значение не применяется."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and _NUMBER_RE.fullmatch(value.strip()):
+        return float(value.strip())
+    return None
+
 
 def normalize_rect(roi):
     """Прямоугольник ROI (x1, y1, x2, y2) в процентах -> (L, T, R, B):
@@ -619,9 +636,23 @@ class ProcessingBlocksMixin:
                     # Загружаем параметры обработки
                     if 'params' in config['processing-config']:
                         saved_params = config['processing-config']['params']
+                        if not isinstance(saved_params, dict):
+                            # «params:» без значений или не словарь (ручная правка)
+                            saved_params = {}
                         for key in self.processing_params:
                             if key in saved_params:
-                                self.processing_params[key] = float(saved_params[key])
+                                value = param_number(saved_params[key])
+                                if value is None:
+                                    # нечисловое значение не роняет открытие
+                                    # дня: берём значение по умолчанию
+                                    value = float(DEFAULT_PROCESSING_PARAMS[key])
+                                    self.log(i18n.tr("Некорректное значение параметра "
+                                                     "{key} в processing.yaml: {value} - "
+                                                     "взято значение по умолчанию {default}",
+                                                     key=key, value=saved_params[key],
+                                                     default=value),
+                                             logging.WARNING)
+                                self.processing_params[key] = value
                         self._sync_ui_from_params()
 
                     # Загружаем флаг слоумо (коэффициент из нового поля,

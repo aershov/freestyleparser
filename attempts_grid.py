@@ -880,7 +880,6 @@ class AttemptsGridMixin:
 
     def set_filter(self, filter_name):
         """Устанавливает фильтр и обновляет отображение"""
-        print(f"DEBUG: set_filter called with {filter_name}")  # Отладочное сообщение
         self.filter_var.set(filter_name)
 
         # Обновляем визуальное состояние всех атлетов
@@ -894,10 +893,6 @@ class AttemptsGridMixin:
         self.update_athlete_list()
 
         self.log(i18n.tr("Установлен фильтр: {filter}", filter=filter_name))
-
-    def on_filter_change(self, event):
-        """Обработчик изменения фильтра"""
-        self.need_update_attempts = True  # Устанавливаем флаг обновления
 
     def get_filtered_attempts(self):
         """Возвращает отфильтрованный список попыток"""
@@ -1010,22 +1005,3 @@ class AttemptsGridMixin:
                           interval=(start_real, float(attempt.end) + end_pad),
                           clip_bytes=self._estimate_output_bytes(src, dur_real),
                           from_original=True)
-
-    def show_attempt_file(self, attempt):
-        """Открывает папку с файлом попытки и выделяет его"""
-        if os.path.exists(attempt):
-            if sys.platform == 'win32':
-                # explorer требует обратные слэши; '/select,' - с запятой
-                subprocess.run(['explorer', '/select,', os.path.normpath(attempt)])
-            else:
-                subprocess.run(['open', '-R', attempt])
-
-    def poll_attempts(self):
-        """Проверяет появление новых попыток и обновляет UI"""
-        if hasattr(self, 'process_thread') and self.process_thread and self.process_thread.is_alive():
-            pass  # не обновляем, если идёт обработка
-        else:
-            self.update_attempt_thumbnails()
-
-        # Следующий опрос через 3 секунды
-        self.root.after(3000, self.poll_attempts)

@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 import app as A
+import day_files
 import i18n
 import utils
 from athlete_attribution import AthleteAttribution
@@ -30,7 +31,7 @@ def test_scan_step_roundtrip():
 
 def test_natural_key_sorts_cameras():
     files = ['/v/CAM10.MTS', '/v/cam2.MTS', '/v/CAM1.MTS', '/v/00011.MTS']
-    assert sorted(files, key=A._natural_key) == \
+    assert sorted(files, key=day_files.natural_key) == \
         ['/v/00011.MTS', '/v/CAM1.MTS', '/v/cam2.MTS', '/v/CAM10.MTS']
 
 

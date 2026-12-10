@@ -22,6 +22,7 @@ UI панели обработки (кнопки, стратегии, подск
 """
 
 import datetime
+from collections import namedtuple
 import logging
 import os
 import queue
@@ -39,6 +40,11 @@ import yaml
 
 import i18n
 from utils import get_ffmpeg_path, get_ffprobe_path, has_audio_stream
+
+
+class _FileDone(namedtuple('_FileDone', 'file_index video_path')):
+    """Метка в очереди нарезки: скан файла закончен, после его попыток
+    файл можно коммитить в точку продолжения."""
 
 
 class ProcessingRunMixin:
@@ -258,9 +264,17 @@ class ProcessingRunMixin:
     def _save_processing_state(self, mode, file_index, pos, number=None, percent=None):
         """Атомарно сохраняет точку продолжения: файлы до file_index
         закоммичены полностью, в файле file_index нарезано до pos секунд
-        (реальных), последняя сохранённая попытка - number."""
+        (реальных), последняя сохранённая попытка - number.
+        Страховка: в пределах прогона точка только движется вперёд -
+        запись позади уже сохранённой (file_index, pos) пропускается."""
         if percent is None:
             percent = getattr(self, '_progress_percent', 0.0) or 0.0
+        with self._STATE_LOCK:
+            mark = (int(file_index), float(pos))
+            prev = getattr(self, '_run_commit', None)
+            if prev is not None and prev[0] == mode and mark < prev[1]:
+                return
+            self._run_commit = (mode, mark)
         try:
             data = {'mode': mode, 'status': 'interrupted',
                     'files': [os.path.basename(f) for f in self.selected_files],
@@ -312,6 +326,8 @@ class ProcessingRunMixin:
         return 0 <= int(state.get('file_index', 0)) < len(saved)
 
     def _clear_processing_state(self):
+        with self._STATE_LOCK:
+            self._run_commit = None
         try:
             f = self._processing_state_file()
             if os.path.exists(f):
@@ -364,8 +380,11 @@ class ProcessingRunMixin:
         # Единая точка продолжения над режимами: state применим только
         # при совпадении режима (см. _load_resume_state)
         self._run_mode = self._strategy()
+        # монотонность точки продолжения считается заново для прогона
+        self._run_commit = None
         state = self._load_resume_state()
-        if state and not force_restart:
+        resumed = bool(state and not force_restart)
+        if resumed:
             self._run_last_number = int(state.get('number') or 0)
             percent = float(state.get('percent') or 0.0)
             self._progress_percent = percent
@@ -401,8 +420,10 @@ class ProcessingRunMixin:
         self._active_slowmo_factor = self._ui_slowmo_factor()
         self.button_process.config(state=tk.DISABLED)
         self.button_stop.config(state=tk.NORMAL)
-        self._progress_percent = 0.0
-        self.progress_var.set(0)
+        if not resumed:
+            # при «Продолжить» бар стартует с сохранённого процента
+            self._progress_percent = 0.0
+            self.progress_var.set(0)
         self.log(i18n.tr("Запускаем процессинг файлов с roi={roi}", roi=self.roi))
         # Запускаем обработку в отдельном потоке
         strategy = self._strategy()
@@ -641,21 +662,11 @@ class ProcessingRunMixin:
             self._cut_dedup_seen = []
             self._cut_dedup_lock = threading.Lock()
 
-            def _cutter():
-                while True:
-                    info = cut_q.get()
-                    if info is None:
-                        break
-                    try:
-                        # превью снимает _cut_attempt_now: кадр исходника
-                        # на thumb_t в родном разрешении (save_still)
-                        self._cut_attempt_now(info)
-                    except Exception as e:
-                        self.log(i18n.tr("Ошибка нарезки попытки {n}: {err}",
-                                         n=info.number, err=e), logging.ERROR)
-                    cut_q.task_done()
-
-            cutter = threading.Thread(target=_cutter, daemon=True)
+            # конец файла коммитит сам нарезчик (метка _FileDone в очереди
+            # после последней попытки файла) - точка продолжения не уходит
+            # вперёд ненарезанных попыток и не откатывается назад
+            cutter = threading.Thread(target=self._cut_queue_worker,
+                                      args=(cut_q, 'attempts'), daemon=True)
             cutter.start()
 
             def on_attempt_found(r):
@@ -717,9 +728,7 @@ class ProcessingRunMixin:
                     f_size = os.path.getsize(video_path)
                 except OSError:
                     pass
-                tmp_dir = os.path.join(self.output_folder, f".attempts_tmp_{base}")
                 try:
-                    pstats = {}
                     results = splitter.process_video_athletes(
                         video_path, roi,
                         should_continue=lambda: self.processing,
@@ -734,16 +743,12 @@ class ProcessingRunMixin:
                 except Exception as e:
                     self.log(i18n.tr("Ошибка обработки {file}: {err}", file=base, err=e), logging.ERROR)
                     continue
-                finally:
-                    shutil.rmtree(tmp_dir, ignore_errors=True)
                 self._log_file_done(base, f_size, f_t0)
                 if self.processing:
-                    self._mark_processed(video_path, 'attempts')
-                    # файл закоммичен целиком
-                    self._save_processing_state('attempts', file_index + 1, 0.0,
-                                                self._run_last_number or None)
+                    # скан файла дошёл до конца: файл закоммитит нарезчик,
+                    # когда дорежет его попытки из очереди
+                    cut_q.put(_FileDone(file_index, video_path))
 
-                self._save_profile_store(store)
                 if not results and self.processing:
                     self.log(i18n.tr("  Попыток не найдено. Если попытки в файле точно есть - "
                                      "проверьте ROI (атлет должен быть целиком внутри области) "
@@ -752,9 +757,11 @@ class ProcessingRunMixin:
 
                 self._save_profile_store(store)
 
-            # дожидаемся нарезки хвоста очереди перед завершением прогона
+            # дожидаемся нарезки хвоста очереди перед завершением прогона:
+            # без таймаута - каждая нарезка ограничена таймаутами ffmpeg,
+            # а после «Стоп» нарезчик пропускает остаток очереди
             cut_q.put(None)
-            cutter.join(timeout=600)
+            cutter.join()
 
             if self.processing:
                 self._clear_processing_state()
@@ -923,6 +930,43 @@ class ProcessingRunMixin:
 
     # === Нарезка попыток (ffmpeg remux + превью + журнал) ===
 
+    def _cut_queue_worker(self, cut_q, mode):
+        """Поток нарезки режима «Сохранение попыток»: режет попытки из
+        очереди по порядку и коммитит конец файла по метке _FileDone -
+        строго после его последней попытки. None - конец очереди.
+        После «Стоп» (или нехватки места) остаток очереди пропускается,
+        а файлы с пропущенными попытками не коммитятся: «Продолжить»
+        дорежет их с последней нарезанной попытки."""
+        unfinished = set()  # индексы файлов с прерванной нарезкой
+        while True:
+            item = cut_q.get()
+            try:
+                if item is None:
+                    break
+                if isinstance(item, _FileDone):
+                    if item.file_index not in unfinished:
+                        self._mark_processed(item.video_path, mode)
+                        # файл закоммичен целиком
+                        self._save_processing_state(
+                            mode, item.file_index + 1, 0.0,
+                            self._run_last_number or None)
+                    continue
+                if not self.processing:
+                    unfinished.add(self._run_file_index(item.source_video))
+                    continue
+                try:
+                    # превью снимает _cut_attempt_now: кадр исходника
+                    # на thumb_t в родном разрешении (save_still)
+                    self._cut_attempt_now(item)
+                except Exception as e:
+                    self.log(i18n.tr("Ошибка нарезки попытки {n}: {err}",
+                                     n=item.number, err=e), logging.ERROR)
+                if not self.processing:
+                    # нарезка остановлена внутри (место на диске кончилось)
+                    unfinished.add(self._run_file_index(item.source_video))
+            finally:
+                cut_q.task_done()
+
     def _next_attempt_number(self):
         """Следующий свободный номер попытки в папке дня. Регистронезависимо
         (.MP4 тоже): если исходник лежит в рабочей папке и называется NNNN.mp4,
@@ -1043,7 +1087,8 @@ class ProcessingRunMixin:
         try:
             out_duration = float(subprocess.check_output(
                 [get_ffprobe_path(), '-v', 'error', '-show_entries', 'format=duration',
-                 '-of', 'default=noprint_wrappers=1:nokey=1', output_file]).decode().strip())
+                 '-of', 'default=noprint_wrappers=1:nokey=1', output_file],
+                timeout=60).decode().strip())
             if abs(out_duration - duration_real) > max(1.0, duration_real * 0.2):
                 self.log(i18n.tr("ВНИМАНИЕ: {label}: длительность результата "
                                  "{out:.2f}s сильно отличается от ожидаемой "

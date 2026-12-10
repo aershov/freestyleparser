@@ -1567,9 +1567,21 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
             menu.tk_popup(event.x_root, event.y_root)
 
 
+    @staticmethod
+    def _open_with_system(path):
+        """Открыть файл программой по умолчанию в ОС (запасной вариант
+        плеера): Windows - os.startfile, macOS - open, Linux - xdg-open."""
+        if sys.platform == 'win32':
+            os.startfile(path)
+        elif sys.platform == 'darwin':
+            subprocess.Popen(['open', path])
+        else:
+            subprocess.Popen(['xdg-open', path])
+
     def open_video(self, filename, at_real_seconds=None):
         """Открывает видео в VLC/QuickTime; at_real_seconds - реальная секунда
         исходника (для сегментов скана), пересчитывается в файловое время."""
+        abs_path = None
         try:
             # Преобразуем относительный путь в абсолютный
             abs_path = self.get_absolute_path(filename)
@@ -1622,7 +1634,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
                 
                 if not vlc_found:
                     # Если VLC не найден, пробуем открыть файл системным способом
-                    os.startfile(abs_path)
+                    self._open_with_system(abs_path)
             else:  # Linux
                 subprocess.Popen(['vlc', f"--start-time={t_seek:.2f}", abs_path])
 
@@ -1630,8 +1642,12 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         except Exception as e:
             self.log(i18n.tr("Ошибка при открытии видео: {err}", err=str(e)))
             # Пробуем открыть файл системным способом как запасной вариант
+            # (os.startfile есть только в Windows: на macOS/Linux запасной
+            # вариант раньше всегда падал)
+            if abs_path is None:
+                return
             try:
-                os.startfile(abs_path)
+                self._open_with_system(abs_path)
             except Exception as e2:
                 self.log(i18n.tr("Не удалось открыть файл системным способом: {err}", err=str(e2)))
 

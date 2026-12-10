@@ -28,6 +28,7 @@ CODE_FILES = ["app.py", "Components.py", "utils.py", "splitter.py",
               "scan_marks.py", "processing_run.py", "diagnostics.py", "window_ui.py",
               "attempt_media.py", "app_settings.py"]
 EN = os.path.join(ROOT, "locales", "en.json")
+RU = os.path.join(ROOT, "locales", "ru.json")
 
 # Модули, в которых ищем tr-вызовы (относительно ROOT)
 MODULES = ["i18n.py", "ui_tr.py"] + CODE_FILES
@@ -83,6 +84,10 @@ def main():
     errors, warnings = [], []
     with open(EN, encoding="utf-8") as f:
         en = json.load(f)
+    # ru.json хранит русский текст символьных ключей (app.title и т.п.):
+    # плейсхолдеры перевода сверяем с ним, а не с самим ключом
+    with open(RU, encoding="utf-8") as f:
+        ru = json.load(f)
 
     used = set()
     literals = set()
@@ -107,7 +112,7 @@ def main():
 
     # 3. Плейсхолдеры
     for k in sorted(used & set(en)):
-        ph_key, ph_en = placeholders(k), placeholders(en[k])
+        ph_key, ph_en = placeholders(ru.get(k, k)), placeholders(en[k])
         if ph_key != ph_en:
             errors.append(
                 f"плейсхолдеры не совпадают: {k!r}: ключ={ph_key}, en={ph_en}")

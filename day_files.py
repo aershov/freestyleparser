@@ -374,7 +374,6 @@ class DayFilesMixin:
         if existing:
             try:
                 self.current_video_for_roi = existing[0]
-                self.current_frame_position = 0.5
                 self.create_canvas_from_video(existing[0])
                 factor = detect_slowmo_factor(existing[0])
                 self._set_slowmo_ui(factor)
@@ -617,7 +616,6 @@ class DayFilesMixin:
                 if not os.path.exists(self.selected_files[index]):
                     return  # нет на диске - кадр не взять, остаётся canvas.jpg
                 self.current_video_for_roi = self.selected_files[index]
-                self.current_frame_position = 0.5  # Сбрасываем позицию на середину
                 self.create_canvas_from_video(self.current_video_for_roi)
 
     def select_files(self):
@@ -637,7 +635,6 @@ class DayFilesMixin:
         # Устанавливаем первое видео как текущее для ROI
         if self.selected_files:
             self.current_video_for_roi = self.selected_files[0]
-            self.current_frame_position = 0.5
             self.create_canvas_from_video(self.current_video_for_roi)
 
             # Пытаемся автоматически определить слоумо по метаданным

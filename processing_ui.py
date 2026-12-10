@@ -17,10 +17,8 @@ import os
 import re
 import subprocess
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
-import cv2
-import numpy as np
 import yaml
 from PIL import Image, ImageTk
 
@@ -82,39 +80,6 @@ def normalize_rect(roi):
         return roi
     x1, y1, x2, y2 = roi
     return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
-
-
-def point_in_polygon(point, polygon):
-    """
-    Проверяет, находится ли точка внутри многоугольника
-    Использует алгоритм ray casting
-    """
-    x, y = point
-    n = len(polygon)
-    inside = False
-    
-    p1x, p1y = polygon[0]
-    for i in range(n + 1):
-        p2x, p2y = polygon[i % n]
-        if y > min(p1y, p2y):
-            if y <= max(p1y, p2y):
-                if x <= max(p1x, p2x):
-                    if p1y != p2y:
-                        xinters = (y - p1y) * (p2x - p1x) / (p2y - p1y) + p1x
-                    if p1x == p2x or x <= xinters:
-                        inside = not inside
-        p1x, p1y = p2x, p2y
-    
-    return inside
-
-def create_polygon_mask(polygon_points, width, height):
-    """
-    Создает маску многоугольника для проверки попадания точек
-    """
-    mask = np.zeros((height, width), dtype=np.uint8)
-    polygon_array = np.array(polygon_points, dtype=np.int32)
-    cv2.fillPoly(mask, [polygon_array], 255)
-    return mask
 
 
 class ProcessingBlocksMixin:
@@ -844,22 +809,6 @@ class ProcessingBlocksMixin:
         self.clear_roi()
         self.label_roi.config(text=i18n.tr("Выберите прямоугольную область интереса:")
                               if mode == "rectangle" else "")
-
-    def show_next_frame(self):
-        """Показывает следующий кадр из текущего видео"""
-        if not self.current_video_for_roi:
-            if self.selected_files:
-                self.current_video_for_roi = self.selected_files[0]
-            else:
-                messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Не выбраны файлы для обработки."))
-                return
-
-        # Перебираем позиции с шагом 10%
-        self.current_frame_position = (self.current_frame_position + 0.1) % 1.0
-        if self.current_frame_position < 0.1:  # Если прошли полный круг, начинаем с 10%
-            self.current_frame_position = 0.1
-
-        self.create_canvas_from_video(self.current_video_for_roi)
 
     def display_image(self, image):
         """Кадр (PIL) на канве ROI-редактора: вписан с сохранением пропорций

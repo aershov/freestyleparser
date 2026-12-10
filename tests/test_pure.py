@@ -41,22 +41,6 @@ def test_live_num_str():
     assert A._live_num_str(12345) == '12345'
 
 
-SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
-
-
-@pytest.mark.parametrize('point, inside', [
-    ((5, 5), True), ((15, 5), False), ((-1, 5), False), ((5, 11), False),
-])
-def test_point_in_polygon(point, inside):
-    assert P.point_in_polygon(point, SQUARE) is inside
-
-
-def test_create_polygon_mask():
-    mask = P.create_polygon_mask(SQUARE, 20, 20)
-    assert mask.shape == (20, 20) and mask.dtype == np.uint8
-    assert mask[5, 5] == 255 and mask[15, 15] == 0
-
-
 @pytest.mark.parametrize('roi, expected', [
     ((10, 20, 90, 80), (10, 20, 90, 80)),
     ((90, 80, 10, 20), (10, 20, 90, 80)),      # справа налево, снизу вверх

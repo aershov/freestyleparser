@@ -1,6 +1,6 @@
 {
   "lang.name": "English",
-  "app.title": "Freestyle Parser",
+  "app.title": "Freestyle Parser {version}",
   "Удалить": "Delete",
   "Подтверждение": "Confirmation",
   "Удалить атлета {name}?": "Delete athlete {name}?",

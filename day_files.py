@@ -673,7 +673,6 @@ class DayFilesMixin:
     def on_output_folder_changed(self):
         """Переключение рабочей папки дня: состояние дня (processing.yaml,
         кандидаты, атрибуция, рейтинги, лог) из новой папки + перерисовка."""
-        self._reset_live_state()
         self.processing_config_file = os.path.join(self.output_folder, "processing.yaml")
         self.candidates_file = os.path.join(self.output_folder, "candidates.yaml")
         # Создаем выходную папку, если её нет

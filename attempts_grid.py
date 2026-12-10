@@ -10,11 +10,11 @@ attempts_canvas/attempts_scrollable_frame, selected_attempts,
 attempt_checkboxes, attempt_ratings, active_rating_filters, filter_var,
 log, _attach_tooltip, _start_worker, _after_worker_ui, processing и др.
 
-Блоки под сеткой - кандидаты ручного режима, live-попытки, сегменты скана
-(_render_pending_candidates, _render_live_tiles, _render_scan_segments),
-и атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
+Блоки под сеткой - кандидаты ручного режима и сегменты скана
+(_render_pending_candidates, _render_scan_segments) -
+в live_scan.py; атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
 _attribution_tip, drag-n-drop на атлета, контекстное меню привязки)
-остаются в app.py: здесь только их вызовы.
+остаётся в app.py: здесь только их вызовы.
 """
 
 import logging
@@ -236,14 +236,13 @@ class AttemptsGridMixin:
                                 lambda a, r, c: self._make_attempt_tile(
                                     a, r, c, store, banks))
 
-        # блоки под сеткой (кандидаты, live, сегменты скана) - каждый
+        # блоки под сеткой (кандидаты, сегменты скана) - каждый
         # начинается со следующего свободного ряда
         pending, next_row = self._render_pending_candidates(row + 1, max_cols)
-        live, next_row = self._render_live_tiles(next_row, max_cols)
         segs = self._render_scan_segments(next_row, max_cols)
 
-        # подсказка для пустой панели: ни попыток, ни кандидатов, ни live
-        if not attempts and not pending and not live and not segs:
+        # подсказка для пустой панели: ни попыток, ни кандидатов, ни сегментов
+        if not attempts and not pending and not segs:
             hint = tk.Label(self.attempts_scrollable_frame,
                             text=i18n.tr("Здесь появятся попытки после обработки\n"
                                          "Выберите файлы, нарисуйте область интереса "

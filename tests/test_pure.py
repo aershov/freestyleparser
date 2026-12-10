@@ -36,11 +36,6 @@ def test_natural_key_sorts_cameras():
         ['/v/00011.MTS', '/v/CAM1.MTS', '/v/cam2.MTS', '/v/CAM10.MTS']
 
 
-def test_live_num_str():
-    assert A._live_num_str(5) == '0005'
-    assert A._live_num_str(12345) == '12345'
-
-
 @pytest.mark.parametrize('roi, expected', [
     ((10, 20, 90, 80), (10, 20, 90, 80)),
     ((90, 80, 10, 20), (10, 20, 90, 80)),      # справа налево, снизу вверх

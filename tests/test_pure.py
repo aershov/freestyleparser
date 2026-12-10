@@ -5,6 +5,7 @@ import pytest
 import app as A
 import day_files
 import i18n
+import processing_ui as P
 import utils
 from athlete_attribution import AthleteAttribution
 
@@ -14,19 +15,19 @@ from athlete_attribution import AthleteAttribution
     (2.5, '1'), (None, '1'), ('abc', '1'),  # неизвестное -> 1 с
 ])
 def test_scan_step_to_str(value, text):
-    assert A._scan_step_to_str(value) == text
+    assert P._scan_step_to_str(value) == text
 
 
 @pytest.mark.parametrize('text, value', [
     ('1/2', 0.5), ('0.5', 0.5), (' 2 ', 2.0), ('1', 1.0), ('', 1.0), (None, 1.0),
 ])
 def test_scan_step_from_str(text, value):
-    assert A._scan_step_from_str(text) == value
+    assert P._scan_step_from_str(text) == value
 
 
 def test_scan_step_roundtrip():
-    for choice in A.SCAN_STEP_CHOICES:
-        assert A._scan_step_to_str(A._scan_step_from_str(choice)) == choice
+    for choice in P.SCAN_STEP_CHOICES:
+        assert P._scan_step_to_str(P._scan_step_from_str(choice)) == choice
 
 
 def test_natural_key_sorts_cameras():
@@ -47,11 +48,11 @@ SQUARE = [(0, 0), (10, 0), (10, 10), (0, 10)]
     ((5, 5), True), ((15, 5), False), ((-1, 5), False), ((5, 11), False),
 ])
 def test_point_in_polygon(point, inside):
-    assert A.point_in_polygon(point, SQUARE) is inside
+    assert P.point_in_polygon(point, SQUARE) is inside
 
 
 def test_create_polygon_mask():
-    mask = A.create_polygon_mask(SQUARE, 20, 20)
+    mask = P.create_polygon_mask(SQUARE, 20, 20)
     assert mask.shape == (20, 20) and mask.dtype == np.uint8
     assert mask[5, 5] == 255 and mask[15, 15] == 0
 

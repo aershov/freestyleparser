@@ -307,7 +307,9 @@ class LiveScanMixin:
 
     def save_selected_live(self):
         """Сохранение отмеченных live-попыток (воркер: remux блокирует)"""
-        todo = [la for la in list(self.live_attempts)
+        with self._live_lock:
+            live = list(self.live_attempts)
+        todo = [la for la in live
                 if not la['saved'] and la['num'] in getattr(self, 'live_vars', {})
                 and self.live_vars[la['num']].get()]
         if not todo:
@@ -330,7 +332,9 @@ class LiveScanMixin:
     def _on_live_check_toggle(self, num):
         """Синхронизация queued-флага с чекбоксом (клик по галочке в панели)."""
         var = self.live_vars.get(num)
-        for la in self.live_attempts:
+        with self._live_lock:
+            live = list(self.live_attempts)
+        for la in live:
             if la['num'] == num and not la['saved']:
                 la['queued'] = bool(var and var.get())
                 break
@@ -339,7 +343,9 @@ class LiveScanMixin:
     def _flush_live_saves_if_needed(self):
         """Пакетное сохранение отмеченных live-попыток (вызывается при
         закрытии плеера); если нечего сохранять - молча выходим."""
-        todo = [la for la in list(self.live_attempts)
+        with self._live_lock:
+            live = list(self.live_attempts)
+        todo = [la for la in live
                 if not la['saved'] and la['num'] in getattr(self, 'live_vars', {})
                 and self.live_vars[la['num']].get()]
         if todo:

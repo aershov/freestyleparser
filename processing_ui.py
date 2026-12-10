@@ -55,6 +55,18 @@ def _scan_step_from_str(text):
         return 2.0
     return 1.0
 
+def normalize_rect(roi):
+    """Прямоугольник ROI (x1, y1, x2, y2) в процентах -> (L, T, R, B):
+    левый верхний угол первым, как бы его ни тянули мышью (справа налево
+    или снизу вверх). Иначе L > R и вырезка кадра frame[T:B, L:R] пустая -
+    прогон падает. Нечисловые значения возвращаются как есть."""
+    roi = tuple(roi)
+    if len(roi) != 4 or not all(isinstance(v, (int, float)) for v in roi):
+        return roi
+    x1, y1, x2, y2 = roi
+    return (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+
+
 def point_in_polygon(point, polygon):
     """
     Проверяет, находится ли точка внутри многоугольника
@@ -568,7 +580,9 @@ class ProcessingBlocksMixin:
                         if roi_data is not None:
                             if isinstance(roi_data, dict):
                                 if 'rectangle' in roi_data:
-                                    self.roi = tuple(roi_data['rectangle']) # Преобразуем обратно в tuple
+                                    # tuple + нормализация: старые файлы могли
+                                    # сохранить перевёрнутый прямоугольник
+                                    self.roi = normalize_rect(roi_data['rectangle'])
                                     self.roi_mode = "rectangle"
                                 elif 'polygon' in roi_data:
                                     raw_points = roi_data['polygon']
@@ -591,7 +605,7 @@ class ProcessingBlocksMixin:
                             # Поддержка старого формата для обратной совместимости
                             elif isinstance(roi_data, list):
                                 if len(roi_data) == 4:  # Прямоугольник (две точки: x1,y1,x2,y2)
-                                    self.roi = tuple(roi_data)  # Преобразуем обратно в tuple
+                                    self.roi = normalize_rect(roi_data)
                                     self.roi_mode = "rectangle"
                                 elif len(roi_data) > 4 and all(isinstance(point, list) and len(point) == 2 for point in roi_data):  # Многоугольник (список точек)
                                     self.roi = roi_data
@@ -728,8 +742,21 @@ class ProcessingBlocksMixin:
             self.dragging = False
             self.end_x = event.x
             self.end_y = event.y
-            self.roi = (*self._canvas_pt_to_pct(self.start_x, self.start_y),
-                        *self._canvas_pt_to_pct(self.end_x, self.end_y))
+            if self.end_x == self.start_x or self.end_y == self.start_y:
+                # клик без протягивания: нулевая площадь - не область,
+                # прежняя ROI остаётся (перерисовываем: on_drag мог её стереть)
+                self.canvas.delete("roi_rectangle")
+                if self.roi and len(self.roi) == 4 \
+                        and all(isinstance(v, (int, float)) for v in self.roi):
+                    x1, y1, x2, y2 = self.roi
+                    self.canvas.create_rectangle(
+                        *self._pct_to_canvas_pt(x1, y1),
+                        *self._pct_to_canvas_pt(x2, y2),
+                        outline="red", tags="roi_rectangle")
+                return
+            self.roi = normalize_rect(
+                (*self._canvas_pt_to_pct(self.start_x, self.start_y),
+                 *self._canvas_pt_to_pct(self.end_x, self.end_y)))
             self.canvas.create_rectangle(self.start_x, self.start_y, self.end_x, self.end_y, outline="red", tags="roi_rectangle")
 
     def _roi_undo_point(self, event=None):

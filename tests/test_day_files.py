@@ -131,6 +131,21 @@ def test_processing_legacy_list_rectangle(day_app, tmp_path):
     assert day_app.roi_mode == 'rectangle'
 
 
+def test_processing_flipped_rectangle_normalized(day_app, tmp_path):
+    """Прямоугольник, нарисованный справа налево / снизу вверх, мог попасть
+    в файл перевёрнутым (L > R, T > B) - при чтении нормализуется."""
+    write_cfg(tmp_path, {'roi': {'rectangle': [75.0, 83.0, 25.0, 20.0]},
+                         'roi_mode': 'rectangle'})
+    day_app.load_processing_config()
+    assert day_app.roi == (25.0, 20.0, 75.0, 83.0)
+    write(tmp_path, 'processing.yaml', """\
+        processing-config:
+          roi: [90, 80, 10, 20]
+        """)
+    day_app.load_processing_config()
+    assert day_app.roi == (10, 20, 90, 80)
+
+
 def test_processing_legacy_list_polygon(day_app, tmp_path):
     write_cfg(tmp_path, {'roi': POLY})
     day_app.load_processing_config()

@@ -68,6 +68,7 @@
   "Найти атлетов по банкам лиц/жилетов\n(вкладка Скан)": "Find athletes via face/vest banks\n(Scan tab)",
   "не разобрано": "unresolved",
   "Ошибка регенерации превью: {err}": "Thumbnail regeneration error: {err}",
+  "Ошибка умного превью {file}: {err}": "Smart thumbnail error {file}: {err}",
   "Выбрать все": "Select all",
   "Ошибка при загрузке рейтингов: {err}": "Error loading ratings: {err}",
   "Ошибка режима попыток: {err} {trace}": "Attempts mode error: {err} {trace}",

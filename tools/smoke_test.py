@@ -88,6 +88,11 @@ def collect_flags(path):
 def smoke_build_scripts():
     print("Сборочные скрипты:")
     for script, marker in [('build.py', '--collect-all='), ('FreestyleParser.spec', "collect_all('")]:
+        if script.endswith('.spec') and not os.path.exists(script):
+            # spec не в репозитории (.gitignore): его генерирует build.py,
+            # до первой сборки проверять нечего
+            print(f"  skip: {script} нет - spec генерируется build.py")
+            continue
         def f(script=script, marker=marker):
             src = collect_flags(script)
             for pkg in COLLECT_REQUIRED:

@@ -462,8 +462,9 @@ class DayFilesMixin:
         return bool(self._load_processed())
 
     def _file_is_done(self, base):
-        """Файл уже обработан в этой папке: есть отметка processed.yaml,
-        кандидаты или сегменты из этого файла."""
+        """Из файла уже есть результаты в этой папке: кандидаты или
+        сегменты атлетов (отметки processed.yaml проверяет вызывающий -
+        _render_file_list)."""
         for c in self.candidates:
             if os.path.basename(str(c.get('file', ''))) == base:
                 return True
@@ -668,4 +669,3 @@ class DayFilesMixin:
                 subprocess.Popen(["xdg-open", folder])
         else:
             messagebox.showerror(i18n.tr("Ошибка"), i18n.tr("Папка не найдена."))
-        self.processing_config_file = os.path.join(self.output_folder, "processing.yaml")

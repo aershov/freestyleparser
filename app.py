@@ -28,7 +28,7 @@ import ui_tr
 ui_tr.install()
 
 from Components import AthleteWidget
-from live_scan import LiveScanMixin
+from scan_marks import ScanMarksMixin
 from day_files import DayFilesMixin
 from processing_ui import ProcessingBlocksMixin
 from attempts_grid import AttemptsGridMixin
@@ -85,7 +85,7 @@ MAX_LOG_LINES = 200
 
 
 class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin,
-                         LiveScanMixin):
+                         ScanMarksMixin):
     def __init__(self, root):
         self.root = root
         self.root.title(i18n.tr("app.title", version=APP_VERSION))

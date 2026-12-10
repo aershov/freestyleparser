@@ -107,7 +107,6 @@
   "Атлет: выбрать или создать": "Athlete: select or create",
   "\nвторой кандидат: {athlete} {percent:.0f}%": "\nsecond candidate: {athlete} {percent:.0f}%",
   "Подтвердить все авто-привязки разом": "Confirm all auto-assignments at once",
-  "Удалено {n} попыток": "Deleted {n} attempts",
   "Ошибка режима просмотра: {err} {trace}": "Preview mode error: {err} {trace}",
   "— не сохранена": "— not saved",
   "Попытка {attempt}": "Attempt {attempt}",
@@ -478,5 +477,7 @@
   "Нет на диске: {missing} из {total} файлов - при обработке они будут пропущены": "Missing on disk: {missing} of {total} files - they will be skipped during processing",
   "Исходные видео не найдены на диске - подключите носитель с тренировкой": "Source videos not found on disk - plug in the drive with the training",
   "✂️ Нет исходников": "✂️ No sources",
-  "Файла нет на диске - пропускаю: {file}": "File not found on disk - skipping: {file}"
+  "Файла нет на диске - пропускаю: {file}": "File not found on disk - skipping: {file}",
+  "Удалено:\n{parts}": "Deleted:\n{parts}",
+  "Пропущено (исходник или ошибка, см. лог): {n}": "Skipped (source video or error, see log): {n}"
 }

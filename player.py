@@ -555,7 +555,9 @@ class VideoPreviewPopup:
             return
         if time.monotonic() - self._del_armed_t < 0.6:
             return
-        self.app.delete_attempt_file(self.athlete_key)
+        if self.app.delete_attempt_file(self.athlete_key) is False:
+            self._disarm_delete()  # идёт обработка - клип не удалён
+            return
         self.close()
 
     def _disarm_delete(self):

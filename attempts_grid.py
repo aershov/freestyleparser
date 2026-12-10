@@ -546,10 +546,24 @@ class AttemptsGridMixin:
 
     # === Экспорт ===
 
+    def _warn_if_busy(self):
+        """Идёт обработка или другая фоновая задача (общий флаг processing):
+        показывает предупреждение и возвращает True. Экспорт/удаление/
+        регенерация превью в это время недопустимы: их воркер в конце
+        сбрасывает processing (останавливая идущий прогон), а удаление
+        сбрасывает точку продолжения."""
+        if self.processing:
+            messagebox.showinfo(i18n.tr("Информация"),
+                                i18n.tr("Идёт обработка - дождитесь завершения."))
+            return True
+        return False
+
     def export_selected_attempts(self):
         """Кнопка 'Экспорт в...': выбор папки и копирование выбранных
         клипов (+ превью jpg) в воркере с прогрессом в логе."""
         if not self.selected_attempts:
+            return
+        if self._warn_if_busy():
             return
         dst = filedialog.askdirectory(title=i18n.tr("Куда экспортировать попытки"))
         if not dst:
@@ -621,8 +635,10 @@ class AttemptsGridMixin:
 
     def _delete_attempt_files(self, names):
         """Фактическое удаление попыток: клипы, превью, маппинг, авто-привязки,
-        рейтинги, профили. Без диалогов и пересборки UI."""
+        рейтинги, профили. Без диалогов и пересборки UI. Возвращает число
+        реально удалённых попыток (исходники и ошибки - пропуск)."""
         changed_assign = False
+        deleted = 0
         for attempt in names:
             video_path = os.path.join(self.output_folder, attempt)
             if self._is_source_video(video_path):
@@ -651,6 +667,7 @@ class AttemptsGridMixin:
             if attempt in profile_store:
                 del profile_store[attempt]
                 self._save_profile_store(profile_store)
+            deleted += 1
             self.log(i18n.tr("Удален файл: {attempt}", attempt=attempt))
         if changed_assign:
             self._save_assignments()
@@ -658,17 +675,24 @@ class AttemptsGridMixin:
         # (номера попыток удалены) - сбрасываем, иначе следующий прогон
         # продолжит нумерацию с несуществующих номеров
         self._clear_processing_state()
+        return deleted
 
     def delete_attempt_file(self, attempt):
-        """Удаление одной попытки (двухфазная кнопка в плеере) + обновление UI"""
+        """Удаление одной попытки (двухфазная кнопка в плеере) + обновление UI.
+        Во время обработки не удаляет и возвращает False."""
+        if self._warn_if_busy():
+            return False
         self._delete_attempt_files([attempt])
         self.save_athlete_mapping()
         self.save_ratings()
         self.update_attempt_thumbnails()
         self.update_athlete_list()
+        return True
 
     def delete_selected_attempts(self):
         """Удаляет выбранные попытки, сегменты скана и ненарезанных кандидатов."""
+        if self._warn_if_busy():
+            return
         seg_keys = set(getattr(self, 'selected_segments', set()) or ())
         with self._candidates_lock:
             sel_cands = [c for c in self.candidates
@@ -691,14 +715,16 @@ class AttemptsGridMixin:
 
         if result:
             names = list(self.selected_attempts)
-            self._delete_attempt_files(names)
+            deleted = self._delete_attempt_files(names)
             self.selected_attempts.clear()
 
             # выбранные сегменты скана: из списка, профилей и превью
+            seg_deleted = 0
             if seg_keys:
                 for seg in list(self.athlete_segments):
                     if seg.get('key') not in seg_keys:
                         continue
+                    seg_deleted += 1
                     jpg = self._segment_thumb_path(seg)
                     if os.path.exists(jpg):
                         try:
@@ -741,7 +767,20 @@ class AttemptsGridMixin:
             self.update_attempt_thumbnails()
             self.update_athlete_list()
 
-            messagebox.showinfo(i18n.tr("Успех"), i18n.tr("Удалено {n} попыток", n=len(names)))
+            # итог по факту: удалённые попытки (без пропущенных исходников),
+            # разметки - теми же частями, что в подтверждении
+            done = []
+            if names:
+                done.append(i18n.tr("попыток: {n}", n=deleted))
+            if seg_keys:
+                done.append(i18n.tr("разметок (с атлетами): {n}", n=seg_deleted))
+            if sel_cands:
+                done.append(i18n.tr("разметок (ручной скан): {n}", n=len(sel_cands)))
+            msg = i18n.tr("Удалено:\n{parts}", parts='\n'.join(done))
+            if len(names) > deleted:
+                msg += '\n\n' + i18n.tr("Пропущено (исходник или ошибка, см. лог): {n}",
+                                         n=len(names) - deleted)
+            messagebox.showinfo(i18n.tr("Успех"), msg)
 
     # === Рейтинги 👍/👎 ===
 
@@ -841,7 +880,6 @@ class AttemptsGridMixin:
 
     def set_filter(self, filter_name):
         """Устанавливает фильтр и обновляет отображение"""
-        print(f"DEBUG: set_filter called with {filter_name}")  # Отладочное сообщение
         self.filter_var.set(filter_name)
 
         # Обновляем визуальное состояние всех атлетов
@@ -855,10 +893,6 @@ class AttemptsGridMixin:
         self.update_athlete_list()
 
         self.log(i18n.tr("Установлен фильтр: {filter}", filter=filter_name))
-
-    def on_filter_change(self, event):
-        """Обработчик изменения фильтра"""
-        self.need_update_attempts = True  # Устанавливаем флаг обновления
 
     def get_filtered_attempts(self):
         """Возвращает отфильтрованный список попыток"""
@@ -971,22 +1005,3 @@ class AttemptsGridMixin:
                           interval=(start_real, float(attempt.end) + end_pad),
                           clip_bytes=self._estimate_output_bytes(src, dur_real),
                           from_original=True)
-
-    def show_attempt_file(self, attempt):
-        """Открывает папку с файлом попытки и выделяет его"""
-        if os.path.exists(attempt):
-            if sys.platform == 'win32':
-                # explorer требует обратные слэши; '/select,' - с запятой
-                subprocess.run(['explorer', '/select,', os.path.normpath(attempt)])
-            else:
-                subprocess.run(['open', '-R', attempt])
-
-    def poll_attempts(self):
-        """Проверяет появление новых попыток и обновляет UI"""
-        if hasattr(self, 'process_thread') and self.process_thread and self.process_thread.is_alive():
-            pass  # не обновляем, если идёт обработка
-        else:
-            self.update_attempt_thumbnails()
-
-        # Следующий опрос через 3 секунды
-        self.root.after(3000, self.poll_attempts)

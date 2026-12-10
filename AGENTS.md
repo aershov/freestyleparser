@@ -18,7 +18,7 @@
   `Неизвестно` / `На подтверждение`), оборачивать `i18n.tr()` **с обеих
   сторон** (set и get) одинаково.
 - Файлы с UI-строками: `app.py`, `Components.py`, `utils.py`,
-  `splitter.py`, `attempts_v2.py`, `player.py`. Для перерисовки UI при смене языка в
+  `splitter.py`, `attempts_v2.py`, `player.py`, `day_files.py`. Для перерисовки UI при смене языка в
   рантайме — `ui_tr.py` (не вызывать `tr()` до `ui_tr.install()`).
 
 ### Файлы переводов

@@ -4,7 +4,7 @@ candidates.yaml, плитки, нарезка отмеченных) и сегм�
 поведения; режим «Просмотр без сохранения» (live-скан), чья кнопка была
 убрана из UI, удалён.
 
-Методы приложения - в LiveScanMixin (FreestyleParserApp наследует его).
+Методы приложения - в ScanMarksMixin (FreestyleParserApp наследует его).
 Mixin опирается на атрибуты и методы приложения: output_folder,
 processing_params, candidates/_candidates_lock,
 athlete_segments/selected_segments, attempts_scrollable_frame, TILE_W/TILE_H
@@ -33,7 +33,7 @@ import i18n
 from player import VideoPreviewPopup
 
 
-class LiveScanMixin:
+class ScanMarksMixin:
     """Кандидаты ручного скана и сегменты скана (см. docstring модуля)."""
 
     # === Кандидаты ручного скана (разметки попыток) ===

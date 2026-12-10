@@ -12,7 +12,7 @@ log, _attach_tooltip, _start_worker, _after_worker_ui, processing и др.
 
 Блоки под сеткой - кандидаты ручного режима и сегменты скана
 (_render_pending_candidates, _render_scan_segments) -
-в live_scan.py; атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
+в scan_marks.py; атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
 _attribution_tip, drag-n-drop на атлета, контекстное меню привязки)
 остаётся в app.py: здесь только их вызовы.
 """

@@ -434,7 +434,7 @@ class LiveScanMixin:
                                  i18n.tr("Очистить весь список live-попыток\n"
                                          "(на диск ничего не сохранялось, но превью удалятся)"))
             lrow, lcol = base_row + 1, 0
-            for i, la in enumerate(live):
+            for la in live:
                 frame = tk.Frame(self.attempts_scrollable_frame)
                 frame.grid(row=lrow, column=lcol, padx=5, pady=5)
 

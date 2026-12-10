@@ -13,3 +13,16 @@ version.txt
 
 # локальная память сессий
 .session-notes.md
+
+# локальные окружения и кеши инструментов
+env/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.vscode/
+.kilo/
+.claude/
+.playwright-mcp/
+.worktrees/
+# генерируется build.py при каждой сборке
+FreestyleParser.spec

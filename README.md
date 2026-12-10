@@ -1,63 +1,100 @@
 # FreestyleParser
 
-## Описание
-FreestyleParser — это инструмент для автоматического вырезания попытки атлетов из видеозаписи тренировок по фристайл-каякингу.
+[English](README.en.md) · **Русский**
 
-Скрипт анализирует видео с помощью YOLO, детектирует объекты (люди, лодки, доски) и вырезает попытки с помощью ffmpeg.
+> **FreestyleParser** is a free desktop app that finds your freestyle kayaking attempts in training videos and cuts them out, straight from the camera's memory card, so you can review your technique instead of scrubbing through hours of footage.
+>
+> - Works directly on the SD card, no copying to disk
+> - Finds attempts automatically with a neural network inside the zone you outline
+> - Built-in player, ratings and athlete sorting; English and Russian interface
+> - Free and open source under AGPL-3.0
+>
+> **Download:** [Windows (installer)](https://github.com/aershov/freestyleparser/releases/latest) · [Windows (zip)](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) · [macOS Apple Silicon](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) · [Linux x64](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64)
+>
+> 📖 **[Full English README](README.en.md)**
 
-# Основные сценарии
-## Отсмотр/анализ тренировки
-Записали тренировку, на которой было несколько атлетов, есть флешка с видео, задача — отсмотреть попытки всех атлетов.
+## Что это
 
-Что делать:
-   - Открываем FreestyleParser
-   - Выбираем файлы для обработки (можно не копировать с флешки на комп). Поддерживаются форматы `.MTS`, `.MP4`, `.AVI`.
-   - Выбираем файл в списке — в области интереса появляется скриншот из середины выбранного видео.
-     - Кнопка «Область интереса» перебирает кадры с шагом 10% для оценки разных участков видео.
-   - На скриншоте рисуем область интереса. Доступны два режима:
-     - **Прямоугольник** — растягиваем мышью.
-     - **Многоугольник** — кликаем точки, двойной клик завершает фигуру.
-     - Если камера двигалась во время записи — потыкайте разные файлы и адаптируйте область интереса.
-   - Нажимаем кнопку «Обработать»
-   - Ожидаем, через небольшое время должны начать появляться скриншоты попыток в правой части экрана.
-     - по скриншотам можно делать двойной клик — откроется QuickTime Player (macOS) или VLC (Windows/Linux) и проиграет попытку.
+FreestyleParser — приложение для рабочего стола, которое находит попытки на видео тренировок по фристайл-каякингу и вырезает их прямо с флешки, без копирования на диск, чтобы можно было разбирать технику, а не часами перематывать запись.
 
-## Требования
-- Python 3.6+
-- ffmpeg (с ffprobe)
-- OpenCV
-- Ultralytics YOLO
-- Pillow
-- PyYAML
+Многие не разбирают свои попытки, потому что нарезка тренировки занимает часы. Здесь достаточно обвести место на волне, где выполняются трюки, и нажать «Обработать»: нейросеть (YOLO) находит каякера в этой зоне, а ffmpeg вырезает каждую попытку с запасом на заход и выход. Дальше попытки можно смотреть во встроенном плеере, оценивать 👍/👎 и раскладывать по атлетам — программа учится узнавать их сама.
 
-> Tkinter входит в стандартную поставку Python и не требует отдельной установки.
+Интерфейс на русском и английском (переключатель 🌐 в правом верхнем углу). Бесплатно, с открытым кодом, вся обработка на вашем компьютере.
 
-## Готовые сборки
-На странице [Releases](https://github.com/aershov/freestyleparser/releases) лежат портативные сборки — Python, модель YOLO и ffmpeg уже внутри, ничего устанавливать не нужно:
-- **Windows**: `FreestyleParser.exe` — запустить и работать.
-- **Linux** (Ubuntu 22.04+ и другие дистрибутивы с glibc ≥ 2.35): `FreestyleParser-linux-x64` — скачать, сделать исполняемым и запустить:
-  ```bash
-  chmod +x FreestyleParser-linux-x64
-  ./FreestyleParser-linux-x64
-  ```
-- **macOS** (Apple Silicon, M1 и новее): `FreestyleParser-macos-arm64.dmg` — открыть dmg и перетащить `FreestyleParser.app` на ярлык Applications рядом с ним.
+## Скачать
 
-  Приложение ad-hoc подписано, поэтому Gatekeeper при первом запуске заблокирует его. Обход:
-  ```bash
-  xattr -cr /Applications/FreestyleParser.app
-  ```
-  (или ПКМ по приложению → «Открыть» → подтвердить в диалоге).
+На странице [Releases](https://github.com/aershov/freestyleparser/releases/latest) лежат готовые сборки — Python, нейросети и ffmpeg уже внутри, ничего устанавливать не нужно:
 
-## Установка
-1. Создайте виртуальное окружение:
-   ```bash
-   python3 -m venv env
-   source env/bin/activate
-   ```
-2. Установите зависимости:
-   ```bash
-   pip install -r requirements.txt
-   ```
+| Платформа | Файл |
+|---|---|
+| Windows 10/11 (x64) | установщик `FreestyleParser-setup-<версия>.exe` — [страница релиза](https://github.com/aershov/freestyleparser/releases/latest) |
+| Windows 10/11 (x64), портативная | [`FreestyleParser-windows-x64.zip`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) — распаковать папку целиком и запустить `FreestyleParser.exe` |
+| macOS (Apple Silicon, M1 и новее) | [`FreestyleParser-macos-arm64.dmg`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) |
+| Linux x64 (Ubuntu 22.04+ и другие дистрибутивы с glibc ≥ 2.35) | [`FreestyleParser-linux-x64`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64) |
+
+Готовой сборки для Mac на Intel пока нет — можно [запустить из исходников](#для-разработчиков).
+
+**Windows.** Приложение не подписано сертификатом, поэтому при первом запуске SmartScreen может показать «Система Windows защитила ваш компьютер». Нажмите **Подробнее → Выполнить в любом случае**.
+
+**macOS.** Откройте dmg и перетащите `FreestyleParser.app` на ярлык Applications рядом с ним. Приложение подписано только ad-hoc, поэтому Gatekeeper заблокирует первый запуск. Обход: ПКМ по приложению → «Открыть» → подтвердить в диалоге, или один раз в Терминале:
+```bash
+xattr -cr /Applications/FreestyleParser.app
+```
+
+**Linux.**
+```bash
+chmod +x FreestyleParser-linux-x64
+./FreestyleParser-linux-x64
+```
+
+## Как это работает за 5 шагов
+
+<!-- Скриншоты кладутся в docs/img/ (оптимизированные PNG/JPG, до ~300 КБ).
+     Когда файлы появятся, раскомментировать строки с картинками. -->
+
+1. **Выберите папку дня и видео.** Кнопка 📅 — куда сохранять попытки, затем «Выбрать файлы» — видео прямо на флешке. Поддерживаются `.MTS`, `.MP4`, `.AVI`.
+   <!-- ![Файлы выбраны с флешки](docs/img/01-files.png) -->
+2. **Обведите область интереса.** Прямоугольник или многоугольник вокруг места, где выполняются трюки (двойной клик завершает многоугольник). Если камера двигалась — пощёлкайте разные файлы и подправьте область.
+   <!-- ![Область интереса на кадре](docs/img/02-roi.png) -->
+3. **Нажмите «Обработать».** Скан идёт только по ключевым кадрам, поэтому быстро даже с флешки. Прогресс и оставшееся время — под полосой прогресса.
+   <!-- ![Идёт обработка](docs/img/03-processing.png) -->
+4. **Смотрите попытки.** Каждая попытка — плитка; двойной клик открывает встроенный плеер. Оценки 👍/👎 и фильтры по ним.
+   <!-- ![Плитки попыток с оценками](docs/img/04-attempts.png) -->
+5. **Разложите по атлетам.** На вкладке «Атлеты» привяжите попытки к людям; после нескольких подтверждений программа начнёт узнавать их сама.
+   <!-- ![Попытки привязаны к атлетам](docs/img/05-athletes.png) -->
+
+<!-- Демо-GIF 10–15 с: от выбора файлов до появления попыток
+![Демо](docs/img/demo.gif) -->
+
+Подробная справка — кнопки **?** в шапке каждого блока или [docs/help.html](docs/help.html).
+
+## Для каких камер и форматов проверено
+
+Форматы: `.MTS`, `.MP4`, `.AVI` (обычно работает всё, что читает ffmpeg). Замедленная съёмка (48/96/192 к/с в контейнере 24 к/с) — настройка «Замедленная съёмка».
+
+Проверенные камеры:
+
+<!-- TODO (владелец): перечислить модели камер и режимы записи, на которых проверено. -->
+- _Будет заполнено._
+
+Если ваша камера не работает — [создайте issue](https://github.com/aershov/freestyleparser/issues/new/choose) и приложите `processing.log`.
+
+## Конфиденциальность
+
+Вся обработка видео происходит на вашем компьютере. Видео, кадры, клипы и данные об атлетах никуда не отправляются.
+
+Что приложение делает в сети (проверено по коду):
+
+- Само приложение сетевых запросов не делает, нейросети лежат внутри сборки.
+- Библиотека YOLO (Ultralytics) по умолчанию проверяет подключение к интернету и отправляет анонимную статистику использования. FreestyleParser отключает это при запуске (`YOLO_OFFLINE=True`).
+- Приложение слушает `127.0.0.1:54321` (только ваш компьютер), чтобы не запустить вторую копию. Из сети этот порт недоступен.
+- Скачивает что-либо только скрипт сборки для разработчиков (`download_ffmpeg.py`) — ffmpeg при сборке.
+
+Все данные лежат в выбранной папке дня и в `~/.FreestyleParser/` (настройки, логи, реестр атлетов).
+
+## Лицензия
+
+FreestyleParser — свободная программа под лицензией [GNU AGPL-3.0](LICENSE): её можно бесплатно использовать, распространять и изменять, в том числе в коммерческих целях, но тот, кто распространяет изменённую версию (или даёт к ней доступ по сети), обязан опубликовать её исходный код под той же лицензией. Сторонние компоненты (Ultralytics YOLO, PyTorch, OpenCV, ffmpeg и др.) распространяются под своими лицензиями, список — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 # Интерфейс
 ## Блок «Файлы»
@@ -115,11 +152,15 @@ FreestyleParser — это инструмент для автоматическ�
 | `canvas.jpg` | Текущий скриншот для канваса |
 | `processing.log` | Лог обработки |
 
-# Developer setup (Python)
+# Для разработчиков
+
+Нужен **Python 3.10–3.13** (CI собирает на 3.12 под Windows/Linux и на 3.13 под macOS) и Tk. На macOS — Python из Homebrew с Tk 9: `brew install python@3.13 python-tk@3.13`. Tkinter в остальных случаях входит в стандартную поставку Python.
+
 ```bash
 python3 -m venv env
-source env/bin/activate
+source env/bin/activate          # Windows: env\Scripts\activate
 pip install -r requirements.txt
+python download_ffmpeg.py        # ffmpeg/ffprobe в bin/ (или они должны быть в PATH)
 ```
 
 Запуск:
@@ -141,7 +182,6 @@ pytest -q                       # чистые функции + чтение ф�
 открываться после любых правок. Поменяли формат файла дня - добавьте туда
 фикстуру прежнего формата.
 
-Checks (CI runs the same before building): `pip install -r requirements-dev.txt`,
-then `python tools/check_locales.py`, `ruff check .`, `pytest -q`.
+`legacy/` — старые отладочные скрипты (`process_attempts_simple.py`, `probe_roi.py`), приложением не используются.
 
-`process_attempts_simple.py` — легаси-скрипт.
+Как предложить изменения — [CONTRIBUTING.md](CONTRIBUTING.md).

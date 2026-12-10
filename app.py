@@ -1,3 +1,11 @@
+import os
+# Ultralytics при импорте проверяет интернет (соединение с 1.1.1.1/8.8.8.8),
+# а при детекции шлёт анонимную статистику в Google Analytics и умеет
+# сам доустанавливать пакеты через pip. Приложению это не нужно: модели
+# лежат в бандле, видео обрабатывается локально. YOLO_OFFLINE выключает
+# всё это до первого импорта ultralytics (наследуется и воркерами).
+os.environ.setdefault('YOLO_OFFLINE', 'True')
+
 import numpy as np
 import tkinter as tk
 import calendar

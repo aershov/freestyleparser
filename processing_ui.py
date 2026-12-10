@@ -262,8 +262,8 @@ class ProcessingBlocksMixin:
         self.button_process = tk.Button(control_inner, text=i18n.tr("Обработать"), command=self.start_processing)
         self.button_process.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
         self._attach_tooltip(self.button_process,
-                             i18n.tr("Найти и нарезать попытки по выбранным файлам\n"
-                                     "(стратегия - чекбоксами выше)"))
+                             i18n.tr("Обработать выбранные файлы в режиме, выбранном выше:\n"
+                                     "скан кандидатов или сохранение попыток"))
 
         # Диагностика ffmpeg/стриминга: проверяет, отдаёт ли ffmpeg I-кадры
         # для выбранных файлов (кейс v1.3.22: 0 I-кадров -> пустой прогон)
@@ -501,7 +501,7 @@ class ProcessingBlocksMixin:
     # === Параметры, слоумо и processing.yaml папки дня ===
 
     def _ui_slowmo_factor(self):
-        """Коэффициент слоумо из UI: чекбокс + комбобокс ('1/2','1/4','1/8')"""
+        """Коэффициент слоумо из UI: чекбокс + комбобокс ('1/4', '1/8')"""
         if self.slowmo_var and self.slowmo_var.get():
             try:
                 return max(2, int(self.slowmo_combo_var.get().split('/')[1]))

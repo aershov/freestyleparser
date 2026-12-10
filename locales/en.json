@@ -245,7 +245,7 @@
   "Видео попытки готово: {file}": "Attempt video ready: {file}",
   "Таймаут ffmpeg для {label} (>300с)": "ffmpeg timeout for {label} (>300s)",
   "Попытка {attempt:04d}": "Attempt {attempt:04d}",
-  "Найти и нарезать попытки по выбранным файлам\n(стратегия - чекбоксами выше)": "Find and cut attempts in the selected files\n(strategy - checkboxes above)",
+  "Обработать выбранные файлы в режиме, выбранном выше:\nскан кандидатов или сохранение попыток": "Process the selected files in the mode chosen above:\nscan for candidates or save attempts",
   "Банков нет - сегменты будут 'не разобрано'; подтвердите атлета на строке сегмента - банк пополнится": "No banks - segments will be \"unresolved\"; confirm an athlete on the segment row and the bank will grow",
   "Не удалось открыть видео": "Failed to open video",
   "Дождитесь завершения нарезки": "Wait for cutting to finish",

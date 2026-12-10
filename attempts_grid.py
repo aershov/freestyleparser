@@ -635,8 +635,10 @@ class AttemptsGridMixin:
 
     def _delete_attempt_files(self, names):
         """Фактическое удаление попыток: клипы, превью, маппинг, авто-привязки,
-        рейтинги, профили. Без диалогов и пересборки UI."""
+        рейтинги, профили. Без диалогов и пересборки UI. Возвращает число
+        реально удалённых попыток (исходники и ошибки - пропуск)."""
         changed_assign = False
+        deleted = 0
         for attempt in names:
             video_path = os.path.join(self.output_folder, attempt)
             if self._is_source_video(video_path):
@@ -665,6 +667,7 @@ class AttemptsGridMixin:
             if attempt in profile_store:
                 del profile_store[attempt]
                 self._save_profile_store(profile_store)
+            deleted += 1
             self.log(i18n.tr("Удален файл: {attempt}", attempt=attempt))
         if changed_assign:
             self._save_assignments()
@@ -672,6 +675,7 @@ class AttemptsGridMixin:
         # (номера попыток удалены) - сбрасываем, иначе следующий прогон
         # продолжит нумерацию с несуществующих номеров
         self._clear_processing_state()
+        return deleted
 
     def delete_attempt_file(self, attempt):
         """Удаление одной попытки (двухфазная кнопка в плеере) + обновление UI.
@@ -711,14 +715,16 @@ class AttemptsGridMixin:
 
         if result:
             names = list(self.selected_attempts)
-            self._delete_attempt_files(names)
+            deleted = self._delete_attempt_files(names)
             self.selected_attempts.clear()
 
             # выбранные сегменты скана: из списка, профилей и превью
+            seg_deleted = 0
             if seg_keys:
                 for seg in list(self.athlete_segments):
                     if seg.get('key') not in seg_keys:
                         continue
+                    seg_deleted += 1
                     jpg = self._segment_thumb_path(seg)
                     if os.path.exists(jpg):
                         try:
@@ -761,7 +767,20 @@ class AttemptsGridMixin:
             self.update_attempt_thumbnails()
             self.update_athlete_list()
 
-            messagebox.showinfo(i18n.tr("Успех"), i18n.tr("Удалено {n} попыток", n=len(names)))
+            # итог по факту: удалённые попытки (без пропущенных исходников),
+            # разметки - теми же частями, что в подтверждении
+            done = []
+            if names:
+                done.append(i18n.tr("попыток: {n}", n=deleted))
+            if seg_keys:
+                done.append(i18n.tr("разметок (с атлетами): {n}", n=seg_deleted))
+            if sel_cands:
+                done.append(i18n.tr("разметок (ручной скан): {n}", n=len(sel_cands)))
+            msg = i18n.tr("Удалено:\n{parts}", parts='\n'.join(done))
+            if len(names) > deleted:
+                msg += '\n\n' + i18n.tr("Пропущено (исходник или ошибка, см. лог): {n}",
+                                         n=len(names) - deleted)
+            messagebox.showinfo(i18n.tr("Успех"), msg)
 
     # === Рейтинги 👍/👎 ===
 

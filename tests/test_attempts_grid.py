@@ -1,5 +1,5 @@
-"""Сетка попыток: экспорт/удаление не стартуют во время обработки.
-Методы AttemptsGridMixin вызываются на
+"""Сетка попыток: экспорт/удаление не стартуют во время обработки,
+итог удаления - по факту. Методы AttemptsGridMixin вызываются на
 заглушке приложения без окна (UI-методы - пустые)."""
 import os
 import threading
@@ -116,3 +116,27 @@ def test_delete_selected_during_processing_keeps_files(grid):
     assert grid.selected_attempts == {'0001.mp4'}
     assert grid.cleared_state == 0
 
+
+def test_delete_counts_only_really_deleted(grid):
+    """Защищённый исходник не засчитывается в «удалено»."""
+    for n in ('0001.mp4', '0002.mp4', 'SRC.mp4'):
+        make_clip(grid, n)
+    grid.sources = {'SRC.mp4'}
+    grid.selected_attempts = {'0001.mp4', '0002.mp4', 'SRC.mp4'}
+    grid.delete_selected_attempts()
+    assert not os.path.exists(os.path.join(grid.output_folder, '0001.mp4'))
+    assert os.path.exists(os.path.join(grid.output_folder, 'SRC.mp4'))
+    assert grid.shown[-1] == ('Удалено:\nпопыток: 2\n\n'
+                              'Пропущено (исходник или ошибка, см. лог): 1')
+
+
+def test_delete_only_segments_reports_segments(grid):
+    """Удалены только разметки - итог не «Удалено 0 попыток»."""
+    grid.athlete_segments = [{'key': 'k1'}, {'key': 'k2'}]
+    grid.selected_segments = {'k1'}
+    grid._segment_thumb_path = lambda seg: os.path.join(
+        grid.output_folder, f"seg_{seg['key']}.jpg")
+    grid._save_segments = grid._save_segment_profiles = lambda: None
+    grid.delete_selected_attempts()
+    assert grid.athlete_segments == [{'key': 'k2'}]
+    assert grid.shown[-1] == 'Удалено:\nразметок (с атлетами): 1'

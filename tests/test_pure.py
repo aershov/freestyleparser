@@ -5,6 +5,7 @@ import pytest
 import app as A
 import day_files
 import i18n
+import player
 import processing_ui as P
 import utils
 from athlete_attribution import AthleteAttribution
@@ -37,8 +38,8 @@ def test_natural_key_sorts_cameras():
 
 
 def test_live_num_str():
-    assert A._live_num_str(5) == '0005'
-    assert A._live_num_str(12345) == '12345'
+    assert player._live_num_str(5) == '0005'
+    assert player._live_num_str(12345) == '12345'
 
 
 @pytest.mark.parametrize('roi, expected', [

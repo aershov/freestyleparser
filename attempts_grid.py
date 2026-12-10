@@ -11,10 +11,10 @@ attempt_checkboxes, attempt_ratings, active_rating_filters, filter_var,
 log, _attach_tooltip, _start_worker, _after_worker_ui, processing и др.
 
 Блоки под сеткой - кандидаты ручного режима, live-попытки, сегменты скана
-(_render_pending_candidates, _render_live_tiles, _render_scan_segments),
-и атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
+(_render_pending_candidates, _render_live_tiles, _render_scan_segments) -
+в live_scan.py; атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
 _attribution_tip, drag-n-drop на атлета, контекстное меню привязки)
-остаются в app.py: здесь только их вызовы.
+остаётся в app.py: здесь только их вызовы.
 """
 
 import logging

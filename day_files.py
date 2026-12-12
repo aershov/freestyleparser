@@ -534,6 +534,8 @@ class DayFilesMixin:
         self.entry_output.delete(0, tk.END)
         self.entry_output.insert(0, os.path.basename(folder))
         self.entry_output.config(state='readonly')
+        # запоминаем для следующего запуска (читает __init__ в app.py)
+        self.settings.setdefault('ui', {})['last_output_folder'] = folder
         self._save_settings()
         self.on_output_folder_changed()
         self.log(log_message or i18n.tr("Рабочая папка: {folder}", folder=folder))

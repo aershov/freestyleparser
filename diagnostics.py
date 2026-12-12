@@ -198,7 +198,11 @@ class DiagnosticsMixin:
     def run_ffmpeg_diagnostics(self):
         """Кнопка «🩺»: проверяет ffmpeg на выбранных файлах - версия и
         отдаёт ли он I-кадры через стриминговый пайп (-skip_frame nokey,
-        как в скане). Фон - чтобы не морозить UI."""
+        как в скане). Фон - чтобы не морозить UI. Весь вывод идёт в лог,
+        поэтому скрытая панель логов открывается, а первая строка пишется
+        сразу, до запуска ffmpeg."""
+        self._show_logs()
+        self.log(i18n.tr("Диагностика запущена, проверяю ffmpeg..."))
         threading.Thread(target=self._ffmpeg_diagnostics_thread, daemon=True).start()
 
     def _ffmpeg_diagnostics_thread(self):

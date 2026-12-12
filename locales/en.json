@@ -440,5 +440,6 @@
   "Пропущено (исходник или ошибка, см. лог): {n}": "Skipped (source video or error, see log): {n}",
   "Дополнительно ▸": "Advanced ▸",
   "Дополнительно ▾": "Advanced ▾",
-  "Параметры детекции и сканирования": "Detection and scan settings"
+  "Параметры детекции и сканирования": "Detection and scan settings",
+  "Диагностика запущена, проверяю ffmpeg...": "Diagnostics started, checking ffmpeg..."
 }

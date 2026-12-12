@@ -960,10 +960,12 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     cap_prefetch_started = set()
 
     def _kf_prefetch_cleanup():
-        for cap in cap_prefetch.values():
+        # popitem, а не обход словаря: фоновое открытие может добавить
+        # запись прямо во время очистки
+        while cap_prefetch:
+            _idx, (cap, _elapsed) = cap_prefetch.popitem()
             if cap is not None:
                 cap.release()
-        cap_prefetch.clear()
 
     def _prefetch_worker(idx, path):
         try:

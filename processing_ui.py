@@ -196,8 +196,9 @@ class ProcessingBlocksMixin:
         # помещались без прокрутки левой панели.
         self.params_grid = tk.Frame(self.frame_output)
         self.params_grid.pack(fill=tk.X, padx=5, pady=(0, 2))
-        for col in (1, 3):
-            self.params_grid.grid_columnconfigure(col, weight=1)
+        # лишняя ширина уходит в пустую колонку справа: колонки полей с
+        # weight на узкой панели сжимались, и числа были не видны
+        self.params_grid.grid_columnconfigure(4, weight=1)
         basic_keys = ('min_pause_duration', 'min_attempt_duration',
                       'attempt_start_padding', 'attempt_end_padding')
         self._advanced_param_widgets = []
@@ -223,6 +224,8 @@ class ProcessingBlocksMixin:
             else:
                 var.set(str(self.processing_params[key]))
                 widget = tk.Entry(self.params_grid, textvariable=var, width=5)
+                self.params_grid.grid_columnconfigure(
+                    col + 1, minsize=widget.winfo_reqwidth())
             widget.grid(row=row, column=col + 1, sticky='w',
                         padx=(0, 10 if col == 0 else 0), pady=1)
             if key not in basic_keys:

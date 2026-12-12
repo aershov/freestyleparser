@@ -244,8 +244,8 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self.main_frame.add(self.top_frame)
 
         # === ЛЕВЫЙ БЛОК (скроллируемый: на небольших экранах не влезает) ===
-        self.left_frame = tk.Frame(self.top_frame, width=460)
-        self.top_frame.add(self.left_frame, width=460, minsize=425)
+        self.left_frame = tk.Frame(self.top_frame, width=495)
+        self.top_frame.add(self.left_frame, width=495, minsize=495)
 
         self.left_canvas = tk.Canvas(self.left_frame, highlightthickness=0)
         left_scroll = ttk.Scrollbar(self.left_frame, orient=tk.VERTICAL,

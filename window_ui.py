@@ -230,6 +230,15 @@ class WindowUiMixin:
             self._logs_visible = True
         self.logs_btn.lift()
 
+    def _show_logs(self):
+        """Открывает панель логов на последней строке; открытую не трогает."""
+        if getattr(self, '_logs_visible', False):
+            return
+        self._toggle_logs()
+        # после _assert_height (200 мс): высота панели уже окончательная,
+        # иначе последние строки остаются ниже видимой области
+        self.root.after(250, lambda: self.log_text.see(tk.END))
+
     # === Построение панели «Логи» и оформление шапок панелей ===
 
     def _build_log_panel(self):

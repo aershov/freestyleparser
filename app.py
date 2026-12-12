@@ -182,6 +182,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
                 self.need_update_files = False
                 self._render_file_list()
             self._poll_sources()
+            self._sync_progress_area()
             if self.processing:
                 self.progress_var.set(min(self._progress_percent, 100.0))
                 self._update_progress_info()

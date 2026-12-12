@@ -153,6 +153,9 @@ class _StartApp(_App):
     def _sync_params_from_ui(self):
         self.calls.append('sync')
 
+    def _sync_progress_area(self):
+        pass
+
 
 def test_start_refused_while_old_worker_finishes(tmp_path, monkeypatch):
     shown = []

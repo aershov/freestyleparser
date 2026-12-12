@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tkinter as tk
 import traceback
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 import i18n
@@ -31,22 +32,21 @@ class WindowUiMixin:
     # === Сворачиваемые панели и справка ===
 
     def _make_collapsible(self, frame):
-        """Схлопывание панели: узкая шапка-строка с маленькой кнопкой
-        '-/+' (тонкий бордер) в правом углу; шапка видна и в свернутом
-        виде. На Tk 9 pack_forget не пересчитывает высоту контейнера,
+        """Схлопывание панели: маленькая кнопка '-/+' (тонкий бордер)
+        справа на линии заголовка рамки - отдельной строки под шапку нет,
+        кнопки видны и в свёрнутом виде. Туда же _add_help_badge ставит
+        '?'. На Tk 9 pack_forget не пересчитывает высоту контейнера,
         поэтому при сворачивании фиксируем высоту."""
         frame._collapse_info = {}
         header = tk.Frame(frame)
         frame._collapse_header = header
-        kids = frame.winfo_children()
-        if kids:
-            header.pack(side=tk.TOP, fill=tk.X, before=kids[0])
-        else:
-            header.pack(side=tk.TOP, fill=tk.X)
+        # bordermode='outside': координаты от края рамки, т.е. на строке
+        # заголовка LabelFrame, а не под ней
+        header.place(relx=1.0, x=-6, y=0, anchor='ne', bordermode='outside')
         btn = tk.Label(header, text='−', cursor='hand2',
                        font=('Arial', 10, 'bold'), padx=5, pady=0,
                        bd=1, relief='solid', bg='#f0f0f0')
-        btn.pack(side=tk.RIGHT, padx=3, pady=1)
+        btn.pack(side=tk.RIGHT, padx=(3, 2))
 
         def toggle(_=None):
             frame._open = not getattr(frame, '_open', True)
@@ -73,7 +73,9 @@ class WindowUiMixin:
                 frame.configure(height=0)
             else:
                 frame.pack_propagate(False)
-                frame.configure(height=30)
+                # высота свёрнутой рамки = строка заголовка + бордер
+                title_h = tkfont.nametofont('TkDefaultFont').metrics('linespace')
+                frame.configure(height=max(title_h, header.winfo_reqheight()) + 6)
                 # фоновые апдейты могут перепаковать детей - повторно скрываем
                 frame.winfo_toplevel().after_idle(rehide)
 
@@ -142,13 +144,18 @@ class WindowUiMixin:
             webbrowser.open('file:///' + open_path.replace('\\', '/'))
 
     def _add_help_badge(self, frame, anchor, tooltip=None):
-        """Кнопка '?' в шапке блока: открывает справку на разделе anchor
-        (позиция - слева от кнопки схлопывания '-/+', как у 'Настроек')"""
-        badge = tk.Label(frame, text='?', cursor='hand2',
+        """Кнопка '?' в шапке блока: открывает справку на разделе anchor.
+        У сворачиваемых панелей - на линии заголовка слева от '-/+',
+        у остальных - в правом верхнем углу под заголовком."""
+        header = getattr(frame, '_collapse_header', None)
+        badge = tk.Label(header or frame, text='?', cursor='hand2',
                          font=('Arial', 10, 'bold'), padx=5, pady=0,
                          bd=1, relief='solid', fg='#0b57d0',
                          bg='#f0f0f0')
-        badge.place(relx=1.0, x=-36, y=2, anchor='ne')
+        if header is not None:
+            badge.pack(side=tk.RIGHT, padx=(3, 0))
+        else:
+            badge.place(relx=1.0, x=-36, y=2, anchor='ne')
         badge.bind('<Button-1>', lambda e: self._open_help(anchor))
         if tooltip:
             self._attach_tooltip(badge, tooltip)

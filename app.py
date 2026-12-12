@@ -182,6 +182,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
                 self.need_update_files = False
                 self._render_file_list()
             self._poll_sources()
+            self._sync_progress_area()
             if self.processing:
                 self.progress_var.set(min(self._progress_percent, 100.0))
                 self._update_progress_info()
@@ -243,8 +244,8 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self.main_frame.add(self.top_frame)
 
         # === ЛЕВЫЙ БЛОК (скроллируемый: на небольших экранах не влезает) ===
-        self.left_frame = tk.Frame(self.top_frame, width=460)
-        self.top_frame.add(self.left_frame, width=460, minsize=425)
+        self.left_frame = tk.Frame(self.top_frame, width=495)
+        self.top_frame.add(self.left_frame, width=495, minsize=495)
 
         self.left_canvas = tk.Canvas(self.left_frame, highlightthickness=0)
         left_scroll = ttk.Scrollbar(self.left_frame, orient=tk.VERTICAL,

@@ -57,6 +57,16 @@ def _scan_step_from_str(text):
 _NUMBER_RE = re.compile(r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?')
 
 
+def _wrap_to_width(label):
+    """Перенос текста метки по её фактической ширине: с фиксированным
+    wraplength на узкой панели строки обрезались с обоих краёв."""
+    def on_configure(event):
+        width = max(event.width - 4, 100)
+        if int(str(label.cget('wraplength'))) != width:
+            label.configure(wraplength=width)
+    label.bind('<Configure>', on_configure, add='+')
+
+
 def param_number(value):
     """Значение параметра из processing.yaml -> float или None, если это не
     число. Приложение пишет туда только числа; иное - ручная правка файла
@@ -91,7 +101,7 @@ class ProcessingBlocksMixin:
     def _build_roi_block(self):
         """Блок «Область интереса» левой панели: режимы ROI + канва кадра."""
         self.frame_roi = tk.LabelFrame(self.left_inner, text=i18n.tr("Область интереса"))
-        self.frame_roi.pack(pady=10, fill=tk.X)
+        self.frame_roi.pack(pady=(6, 0), fill=tk.X)
 
         # Кнопки для переключения режимов ROI
         self.frame_roi_controls = tk.Frame(self.frame_roi)
@@ -130,7 +140,7 @@ class ProcessingBlocksMixin:
         """Блок «Настройки обработки» левой панели: параметры, слоумо,
         режим, прогресс и кнопки управления прогоном."""
         self.frame_output = tk.LabelFrame(self.left_inner, text=i18n.tr("Настройки обработки"))
-        self.frame_output.pack(pady=10, fill=tk.X)
+        self.frame_output.pack(pady=(6, 0), fill=tk.X)
         # подсказка, когда обрабатывать нечего (нет файлов / нет исходников);
         # показывается/прячется в _apply_sources_state. Контейнер - первым,
         # чтобы подсказка стояла над параметрами (под шапкой сворачивания)
@@ -139,6 +149,7 @@ class ProcessingBlocksMixin:
         self.sources_hint_label = tk.Label(self.sources_hint_box, text='',
                                            justify=tk.LEFT, anchor='w',
                                            wraplength=440, font=('Arial', 9))
+        _wrap_to_width(self.sources_hint_label)
 
         param_defs = [
             ('min_pause_duration', i18n.tr('Пауза между попытками')),
@@ -178,43 +189,64 @@ class ProcessingBlocksMixin:
                 i18n.tr('Насколько влево от кандидата искать точное начало попытки, сек.'),
         }
 
+        # Сетка параметров: подпись | поле | подпись | поле. Основные
+        # параметры (паузы и запасы) видны всегда, параметры детекции и
+        # скана - под переключателем «Дополнительно» (по умолчанию свёрнуты,
+        # состояние запоминается в settings.yaml), чтобы кнопки управления
+        # помещались без прокрутки левой панели.
+        self.params_grid = tk.Frame(self.frame_output)
+        self.params_grid.pack(fill=tk.X, padx=5, pady=(0, 2))
+        # лишняя ширина уходит в пустую колонку справа: колонки полей с
+        # weight на узкой панели сжимались, и числа были не видны
+        self.params_grid.grid_columnconfigure(4, weight=1)
+        basic_keys = ('min_pause_duration', 'min_attempt_duration',
+                      'attempt_start_padding', 'attempt_end_padding')
+        self._advanced_param_widgets = []
+
         self.param_vars = {}
-        for i, (key, label_text) in enumerate(param_defs):
-            col = i % 2
-            if col == 0:
-                row_frame = tk.Frame(self.frame_output)
-                row_frame.pack(fill=tk.X, pady=2, padx=5)
-            label = tk.Label(row_frame, text=label_text, anchor=tk.W)
-            label.pack(side=tk.LEFT, padx=(0, 2))
+        basic_i = adv_i = 0
+        for key, label_text in param_defs:
+            if key in basic_keys:
+                row, col = basic_i // 2, (basic_i % 2) * 2
+                basic_i += 1
+            else:
+                # строки 0-1 - основные, 2 - слоумо + «Дополнительно»
+                row, col = 3 + adv_i // 2, (adv_i % 2) * 2
+                adv_i += 1
+            label = tk.Label(self.params_grid, text=label_text, anchor=tk.W)
+            label.grid(row=row, column=col, sticky='w', padx=(0, 2), pady=1)
             var = tk.StringVar()
             if key == 'scan_interval':
                 var.set(_scan_step_to_str(self.processing_params[key]))
-                widget = ttk.Combobox(row_frame, textvariable=var,
+                widget = ttk.Combobox(self.params_grid, textvariable=var,
                                       values=SCAN_STEP_CHOICES, width=4,
                                       state='readonly')
             else:
                 var.set(str(self.processing_params[key]))
-                widget = tk.Entry(row_frame, textvariable=var, width=6)
-            widget.pack(side=tk.LEFT, padx=(0, 15))
+                widget = tk.Entry(self.params_grid, textvariable=var, width=5)
+                self.params_grid.grid_columnconfigure(
+                    col + 1, minsize=widget.winfo_reqwidth())
+            widget.grid(row=row, column=col + 1, sticky='w',
+                        padx=(0, 10 if col == 0 else 0), pady=1)
+            if key not in basic_keys:
+                self._advanced_param_widgets += [label, widget]
             self.param_vars[key] = var
             hint = param_hints.get(key, '')
             if hint:
                 self._attach_tooltip(widget, hint + i18n.tr("\n\nПо умолчанию: {default}",
                                      default=DEFAULT_PROCESSING_PARAMS.get(key, '?')))
 
-        # --- Слоумо: чекбокс + коэффициент (в той же сетке параметров) ---
-        i = len(param_defs)
-        if i % 2 == 0:
-            row_frame = tk.Frame(self.frame_output)
-            row_frame.pack(fill=tk.X, pady=2, padx=5)
+        # --- Слоумо: чекбокс + коэффициент, справа - «Дополнительно» ---
+        slowmo_box = tk.Frame(self.params_grid)
+        slowmo_box.grid(row=2, column=0, columnspan=2, sticky='w', pady=1)
         self.slowmo_var = tk.BooleanVar(value=False)
         self.check_slowmo = tk.Checkbutton(
-            row_frame, text=i18n.tr("Слоумо"), variable=self.slowmo_var,
+            slowmo_box, text=i18n.tr("Слоумо"), variable=self.slowmo_var,
             command=self.on_slowmo_toggle)
         self.check_slowmo.pack(side=tk.LEFT)
         self.slowmo_combo_var = tk.StringVar(value='1/4')
         self.slowmo_combo = ttk.Combobox(
-            row_frame, textvariable=self.slowmo_combo_var,
+            slowmo_box, textvariable=self.slowmo_combo_var,
             values=('1/4', '1/8'), width=4, state='disabled')
         self.slowmo_combo.pack(side=tk.LEFT, padx=(2, 0))
         self._attach_tooltip(self.check_slowmo,
@@ -222,6 +254,15 @@ class ProcessingBlocksMixin:
                                      "файлы будут обычной скорости, попытки и\n"
                                      "параметры считаются в реальных секундах."))
         self._attach_tooltip(self.slowmo_combo, i18n.tr("Во сколько раз запись замедлена"))
+
+        self.advanced_toggle = tk.Label(self.params_grid, text='', cursor='hand2',
+                                        fg='#0b57d0', anchor=tk.W)
+        self.advanced_toggle.grid(row=2, column=2, columnspan=2, sticky='w', pady=1)
+        self.advanced_toggle.bind('<Button-1>', lambda e: self._toggle_advanced_params())
+        self._attach_tooltip(self.advanced_toggle,
+                             i18n.tr("Параметры детекции и сканирования"))
+        ui = (getattr(self, 'settings', None) or {}).get('ui', {})
+        self._set_advanced_params_visible(bool(ui.get('processing_advanced_open', False)))
 
         # --- Стратегия обработки: комбобокс с человеко-сценариями ---
         strategy_frame = tk.Frame(self.frame_output)
@@ -239,25 +280,19 @@ class ProcessingBlocksMixin:
                                  lambda e: self.on_strategy_change())
         # строка-подсказка: описание режима + оценка времени
         self.strategy_hint_var = tk.StringVar(value='')
-        tk.Label(self.frame_output, textvariable=self.strategy_hint_var,
-                 fg='#777', font=('Arial', 8), justify=tk.LEFT,
-                 wraplength=440).pack(fill=tk.X, padx=8, anchor='w')
+        strategy_hint = tk.Label(self.frame_output, textvariable=self.strategy_hint_var,
+                                 fg='#777', font=('Arial', 8), justify=tk.LEFT,
+                                 anchor='w', wraplength=440)
+        strategy_hint.pack(fill=tk.X, padx=8)
+        _wrap_to_width(strategy_hint)
         # комбобокс режима и подсказка - StringVar, ui_tr их не отслеживает:
         # переводим заново при смене языка
         i18n.on_language_changed(self._retranslate_strategy)
         self._update_strategy_hint()
 
         # --- Управление процессом ---
-        self.progress_var = tk.DoubleVar()
-        self.progress_bar = ttk.Progressbar(self.frame_output, variable=self.progress_var, maximum=100)
-        self.progress_bar.pack(fill=tk.X, pady=5)
-        # имя текущего файла + ETA (заполняется при обработке)
-        self.progress_info_var = tk.StringVar()
-        tk.Label(self.frame_output, textvariable=self.progress_info_var,
-                 fg='#555', font=('Arial', 8), anchor=tk.W).pack(fill=tk.X)
-
         control_inner = tk.Frame(self.frame_output)
-        control_inner.pack(fill=tk.X)
+        control_inner.pack(fill=tk.X, pady=(4, 2))
 
         self.button_process = tk.Button(control_inner, text=i18n.tr("Обработать"), command=self.start_processing)
         self.button_process.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
@@ -287,6 +322,56 @@ class ProcessingBlocksMixin:
         self.button_stop.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
         self._attach_tooltip(self.button_stop, i18n.tr("Остановить обработку"))
 
+        # Прогресс + строка статуса (файл, ETA) - под кнопками и только пока
+        # идёт работа (_sync_progress_area): в простое место не занимают,
+        # а кнопки при старте не сдвигаются. Контейнер упакован всегда,
+        # прячутся его дети - так сворачивание панели их не теряет.
+        self.progress_box = tk.Frame(self.frame_output)
+        self.progress_box.pack(fill=tk.X)
+        self.progress_var = tk.DoubleVar()
+        self.progress_bar = ttk.Progressbar(self.progress_box, variable=self.progress_var,
+                                            maximum=100)
+        # имя текущего файла + ETA (заполняется при обработке)
+        self.progress_info_var = tk.StringVar()
+        self.progress_info_label = tk.Label(self.progress_box,
+                                            textvariable=self.progress_info_var,
+                                            fg='#555', font=('Arial', 8), anchor=tk.W)
+
+
+    def _set_advanced_params_visible(self, visible):
+        """Показывает/прячет строки параметров детекции и скана."""
+        self._advanced_open = bool(visible)
+        for w in self._advanced_param_widgets:
+            if visible:
+                w.grid()
+            else:
+                w.grid_remove()
+        self.advanced_toggle.config(
+            text=i18n.tr("Дополнительно ▾") if visible else i18n.tr("Дополнительно ▸"))
+
+    def _toggle_advanced_params(self):
+        """Клик по «Дополнительно»: свернуть/развернуть и запомнить."""
+        self._set_advanced_params_visible(not getattr(self, '_advanced_open', False))
+        settings = getattr(self, 'settings', None)
+        if isinstance(settings, dict):
+            settings.setdefault('ui', {})['processing_advanced_open'] = self._advanced_open
+            self._save_settings()
+
+    def _sync_progress_area(self):
+        """Прогресс-бар и строка статуса видны только во время работы."""
+        box = getattr(self, 'progress_box', None)
+        if box is None:
+            return
+        busy = self._run_busy()
+        shown = bool(self.progress_bar.winfo_manager())
+        if busy and not shown:
+            self.progress_bar.pack(fill=tk.X, pady=(2, 0))
+            self.progress_info_label.pack(fill=tk.X)
+        elif not busy and shown:
+            self.progress_bar.pack_forget()
+            self.progress_info_label.pack_forget()
+            # у Tk контейнер без упакованных детей сам не сжимается
+            box.configure(height=1)
 
     # === Наличие исходников: блок обработки живой, только если есть
     # что обрабатывать (прошлая тренировка без флешки - только просмотр) ===
@@ -334,8 +419,11 @@ class ProcessingBlocksMixin:
             lbl.config(text=hint, fg=color, state=tk.NORMAL)
             if not lbl.winfo_manager():
                 lbl.pack(fill=tk.X, padx=8, pady=(2, 4))
-        else:
+        elif lbl.winfo_manager():
             lbl.pack_forget()
+            # пустой контейнер Tk сам не сжимает - без этого над
+            # параметрами оставалась полоса высотой со старую подсказку
+            self.sources_hint_box.configure(height=1)
         # пока идёт обработка/нарезка кнопками управляют воркеры
         if self.processing or self.scan_running or self.cut_running:
             return

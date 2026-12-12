@@ -437,5 +437,8 @@
   "✂️ Нет исходников": "✂️ No sources",
   "Файла нет на диске - пропускаю: {file}": "File not found on disk - skipping: {file}",
   "Удалено:\n{parts}": "Deleted:\n{parts}",
-  "Пропущено (исходник или ошибка, см. лог): {n}": "Skipped (source video or error, see log): {n}"
+  "Пропущено (исходник или ошибка, см. лог): {n}": "Skipped (source video or error, see log): {n}",
+  "Дополнительно ▸": "Advanced ▸",
+  "Дополнительно ▾": "Advanced ▾",
+  "Параметры детекции и сканирования": "Detection and scan settings"
 }

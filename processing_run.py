@@ -465,6 +465,7 @@ class ProcessingRunMixin:
         if restart is not None:
             restart.config(state=tk.DISABLED)
         self.button_stop.config(state=tk.NORMAL)
+        self._sync_progress_area()
 
     def stop_processing(self):
         if not self.processing:
@@ -491,6 +492,7 @@ class ProcessingRunMixin:
             self.update_process_button_state()
             self._apply_sources_state()
         self.update_cut_button_state()
+        self._sync_progress_area()
 
     # === Воркеры режимов ===
 

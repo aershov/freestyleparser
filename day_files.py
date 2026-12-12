@@ -268,7 +268,7 @@ class DayFilesMixin:
     def _build_files_block(self):
         """Блок «Файлы» левой панели: входные файлы + выходная папка."""
         self.frame_files = tk.LabelFrame(self.left_inner, text=i18n.tr("Файлы"))
-        self.frame_files.pack(pady=10, fill=tk.X)
+        self.frame_files.pack(pady=(6, 0), fill=tk.X)
 
         files_inner = tk.Frame(self.frame_files)
         files_inner.pack(fill=tk.X, padx=5, pady=5)

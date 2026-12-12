@@ -19,9 +19,9 @@ The interface is available in English and Russian (switch with 🌐 in the top-r
 | Platform | File | |
 |---|---|---|
 | Windows 10/11 (x64) | Installer `FreestyleParser-setup-<version>.exe` | [Releases page](https://github.com/aershov/freestyleparser/releases/latest) |
-| Windows 10/11 (x64), portable | `FreestyleParser-windows-x64.zip` | [Download](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) |
-| macOS (Apple Silicon, M1 and newer) | `FreestyleParser-macos-arm64.dmg` | [Download](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) |
-| Linux x64 (glibc ≥ 2.35, e.g. Ubuntu 22.04+) | `FreestyleParser-linux-x64` | [Download](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64) |
+| Windows 10/11 (x64), portable | `FreestyleParser-windows-x64-<version>.zip` | [Releases page](https://github.com/aershov/freestyleparser/releases/latest) |
+| macOS (Apple Silicon, M1 and newer) | `FreestyleParser-macos-arm64-<version>.dmg` | [Releases page](https://github.com/aershov/freestyleparser/releases/latest) |
+| Linux x64 (glibc ≥ 2.35, e.g. Ubuntu 22.04+) | `FreestyleParser-linux-x64-<version>` | [Releases page](https://github.com/aershov/freestyleparser/releases/latest) |
 
 Everything is bundled (Python, the neural network models and ffmpeg), nothing else needs to be installed. Intel Macs are not supported by the ready-made build yet; you can [run from source](#running-from-source-for-developers).
 
@@ -40,8 +40,8 @@ xattr -cr /Applications/FreestyleParser.app
 ### Linux
 
 ```bash
-chmod +x FreestyleParser-linux-x64
-./FreestyleParser-linux-x64
+chmod +x FreestyleParser-linux-x64-*
+./FreestyleParser-linux-x64-*
 ```
 
 ## How it works in 4 steps

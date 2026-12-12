@@ -9,7 +9,7 @@
 > - Built-in player, ratings and filters; English and Russian interface
 > - Free and open source under AGPL-3.0
 >
-> **Download:** [Windows (installer)](https://github.com/aershov/freestyleparser/releases/latest) · [Windows (zip)](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) · [macOS Apple Silicon](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) · [Linux x64](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64)
+> **Download** for Windows, macOS (Apple Silicon) and Linux: [latest release](https://github.com/aershov/freestyleparser/releases/latest)
 >
 > 📖 **[Full English README](README.en.md)**
 
@@ -30,9 +30,9 @@ FreestyleParser — приложение для рабочего стола, к�
 | Платформа | Файл |
 |---|---|
 | Windows 10/11 (x64) | установщик `FreestyleParser-setup-<версия>.exe` — [страница релиза](https://github.com/aershov/freestyleparser/releases/latest) |
-| Windows 10/11 (x64), портативная | [`FreestyleParser-windows-x64.zip`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-windows-x64.zip) — распаковать папку целиком и запустить `FreestyleParser.exe` |
-| macOS (Apple Silicon, M1 и новее) | [`FreestyleParser-macos-arm64.dmg`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-macos-arm64.dmg) |
-| Linux x64 (Ubuntu 22.04+ и другие дистрибутивы с glibc ≥ 2.35) | [`FreestyleParser-linux-x64`](https://github.com/aershov/freestyleparser/releases/latest/download/FreestyleParser-linux-x64) |
+| Windows 10/11 (x64), портативная | [`FreestyleParser-windows-x64-<версия>.zip`](https://github.com/aershov/freestyleparser/releases/latest) — распаковать папку целиком и запустить `FreestyleParser.exe` |
+| macOS (Apple Silicon, M1 и новее) | [`FreestyleParser-macos-arm64-<версия>.dmg`](https://github.com/aershov/freestyleparser/releases/latest) |
+| Linux x64 (Ubuntu 22.04+ и другие дистрибутивы с glibc ≥ 2.35) | [`FreestyleParser-linux-x64-<версия>`](https://github.com/aershov/freestyleparser/releases/latest) |
 
 Готовой сборки для Mac на Intel пока нет — можно [запустить из исходников](#для-разработчиков).
 
@@ -45,8 +45,8 @@ xattr -cr /Applications/FreestyleParser.app
 
 **Linux.**
 ```bash
-chmod +x FreestyleParser-linux-x64
-./FreestyleParser-linux-x64
+chmod +x FreestyleParser-linux-x64-*
+./FreestyleParser-linux-x64-*
 ```
 
 ## Как это работает за 4 шага

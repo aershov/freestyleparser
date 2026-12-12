@@ -129,11 +129,18 @@ jobs:
       - name: Smoke-test bundle
         run: python tools/smoke_test.py --bundle dist/FreestyleParser
 
+      # Версия в именах файлов: из тега, при ручном запуске - dev
+      - name: Version for file names
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v=dev; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
       # Упаковка для раздачи - только тег / ручной запуск: на PR она
       # ничего не проверяет (смоук бандла уже прошёл выше)
       - name: Zip dist (onedir)
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
-        run: Compress-Archive -Path dist/FreestyleParser -DestinationPath dist/FreestyleParser-windows-x64.zip -Force
+        run: Compress-Archive -Path dist/FreestyleParser -DestinationPath dist/FreestyleParser-windows-x64-${{ env.APP_VERSION }}.zip -Force
 
       - name: Build installer (Inno Setup)
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -148,8 +155,8 @@ jobs:
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: FreestyleParser-windows-x64
-          path: dist/FreestyleParser-windows-x64.zip
+          name: FreestyleParser-windows-x64-${{ env.APP_VERSION }}
+          path: dist/FreestyleParser-windows-x64-${{ env.APP_VERSION }}.zip
           if-no-files-found: error
 
       # zip в релиз прикрепляем только при пуше тега (v1.0.0 и т.п.)
@@ -158,7 +165,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/FreestyleParser-windows-x64.zip
+            dist/FreestyleParser-windows-x64-${{ env.APP_VERSION }}.zip
             dist/FreestyleParser-setup-*.exe
             tools/win-diagnostic.ps1
 
@@ -209,24 +216,31 @@ jobs:
       - name: Smoke-test environment
         run: python tools/smoke_test.py
 
+      # Версия в именах файлов: из тега, при ручном запуске - dev
+      - name: Version for file names
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v=dev; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
+      # Отдаём с явным именем, чтобы не путать с exe
+      - name: Rename binary for release
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: cp dist/FreestyleParser "dist/FreestyleParser-linux-x64-$APP_VERSION"
+
       - name: Upload artifact
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: FreestyleParser-linux-x64
-          path: dist/FreestyleParser
+          name: FreestyleParser-linux-x64-${{ env.APP_VERSION }}
+          path: dist/FreestyleParser-linux-x64-${{ env.APP_VERSION }}
           if-no-files-found: error
-
-      # В релиз кладём с явным именем, чтобы не путать с exe
-      - name: Rename binary for release
-        if: startsWith(github.ref, 'refs/tags/')
-        run: cp dist/FreestyleParser dist/FreestyleParser-linux-x64
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FreestyleParser-linux-x64
+          files: dist/FreestyleParser-linux-x64-${{ env.APP_VERSION }}
 
   build-macos:
     needs: [checks, changes]
@@ -282,6 +296,13 @@ jobs:
       - name: Smoke-test bundle
         run: python tools/smoke_test.py --bundle dist/FreestyleParser.app/Contents/MacOS/FreestyleParser
 
+      # Версия в именах файлов: из тега, при ручном запуске - dev
+      - name: Version for file names
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v=dev; fi
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"
+
       - name: Build DMG
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         # Рядом с приложением - ссылка на /Applications: открыл DMG и
@@ -294,18 +315,18 @@ jobs:
           hdiutil create -volname FreestyleParser \
             -srcfolder dist/dmg-root \
             -format UDZO -ov \
-            dist/FreestyleParser-macos-arm64.dmg
+            dist/FreestyleParser-macos-arm64-${{ env.APP_VERSION }}.dmg
 
       - name: Upload artifact
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: FreestyleParser-macos-arm64
-          path: dist/FreestyleParser-macos-arm64.dmg
+          name: FreestyleParser-macos-arm64-${{ env.APP_VERSION }}
+          path: dist/FreestyleParser-macos-arm64-${{ env.APP_VERSION }}.dmg
           if-no-files-found: error
 
       - name: Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FreestyleParser-macos-arm64.dmg
+          files: dist/FreestyleParser-macos-arm64-${{ env.APP_VERSION }}.dmg

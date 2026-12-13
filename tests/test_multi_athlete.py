@@ -397,31 +397,3 @@ def test_size_filter_does_not_block_before_learning(splitter_mod, split):
     есть."""
     got = _scan(splitter_mod, _scene([(2, 20, 250, 8)]), split, size_filter=True)
     assert len(got) == 1
-
-
-def test_queue_alone_does_not_start_after_size_learned():
-    """Между заездами в бочке никого, в улове подгребает мелкий: после
-    того как типичный размер выучен, попытку он не открывает; катающийся -
-    открывает. Без модели размера - как раньше (мелкий тоже открывает)."""
-    def tl(t):
-        if 5 <= t < 25:
-            return [(0.5, BLUE, QUEUE['y'], QUEUE['hh'])]
-        if 30 <= t < 50:
-            return [(0.5, RED, RIDER['y'], RIDER['hh'])]
-        return []
-
-    def go(size_model):
-        tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
-                                   window_size=2, size_model=size_model)
-        out = []
-        for t in range(60):
-            units = [_unit(t, a[0], color=a[1], y=a[2], hh=a[3]) for a in tl(t)]
-            out += [(c.start_time, c.end_time) for c in tr.step(float(t), units)[0]]
-        return out + [(c.start_time, c.end_time) for c in tr.finish(60.0)]
-
-    sm = M.SizeModel()
-    for _ in range(M.SIZE_MIN_OBS):
-        sm.add(2 * RIDER['hh'])
-    got = go(sm)
-    assert len(got) == 1 and got[0][0] >= 30
-    assert len(go(None)) == 2

@@ -820,8 +820,7 @@ class _MultiDetector(_Detector):
         super().__init__(*args, **kwargs)
         self.tracker = multi_athlete.MultiAthleteTracker(
             rate=self.rate, min_pause=self.min_pause,
-            min_strength=self.min_strength, window_size=self.window_size,
-            size_model=self.size_model)
+            min_strength=self.min_strength, window_size=self.window_size)
 
     def _units(self, small_frame, small_frame_original, results):
         fh, fw = small_frame.shape[:2]

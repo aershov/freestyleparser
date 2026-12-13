@@ -73,11 +73,6 @@ SIZE_MIN_OBS = 15
 SIZE_HISTORY = 200
 SIZE_MIN_REL = 0.5
 SIZE_MAX_REL = 3.0
-# режим «отдельная попытка на атлета»: когда типичный размер выучен, трек
-# (в т.ч. первый, когда на споте никого) открывает попытку, только если его
-# медианная высота не меньше START_MIN_REL типичной - ожидающие в улове
-# между заездами попытку не открывают
-START_MIN_REL = 0.7
 
 
 class SizeModel:
@@ -287,9 +282,8 @@ class MultiAthleteTracker:
     pixel_box/person_box_px/frame; возвращает (закрытые треки, события).
     Закрытый трек: start_time, end_time и поля превью."""
 
-    def __init__(self, rate, min_pause, min_strength, window_size, size_model=None):
+    def __init__(self, rate, min_pause, min_strength, window_size):
         self.rate = rate
-        self.size_model = size_model  # SizeModel или None (фильтр выключен)
         self.min_pause = min_pause
         self.min_strength = min_strength
         self.window_size = window_size
@@ -446,10 +440,6 @@ class MultiAthleteTracker:
             if color is not None and tr.color_known():
                 same = color_distance(color, tr.color) <= COLOR_SPLIT
             if same and t - end < self.min_pause:
-                return False
-        if self.size_model is not None:
-            typ = self.size_model.typical()
-            if typ is not None and tr.med_height() < START_MIN_REL * typ:
                 return False
         return self._comparable_to_lead(tr)
 

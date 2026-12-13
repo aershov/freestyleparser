@@ -248,7 +248,7 @@ class ProcessingBlocksMixin:
         self.size_filter_var = tk.BooleanVar(
             value=bool(self.processing_params.get('size_filter', 1.0)))
         self.check_size_filter = tk.Checkbutton(
-            self.params_grid, text=i18n.tr("Игнорировать слишком мелких и крупных"),
+            self.params_grid, text=i18n.tr("Игнорировать тех, кто не на споте"),
             variable=self.size_filter_var)
         self.check_size_filter.grid(row=4 + (adv_i + 1) // 2, column=0,
                                     columnspan=4, sticky='w', pady=1)
@@ -262,9 +262,11 @@ class ProcessingBlocksMixin:
         self._attach_tooltip(
             self.check_size_filter,
             i18n.tr("Скан запоминает типичный размер атлета в бочке и\n"
-                    "пропускает тех, кто вдвое меньше (далеко за спотом,\n"
-                    "в улове) или втрое больше (проходит у камеры).\n"
-                    "Первые ~15 сэмплов попыток фильтр только учится."))
+                    "полосу кадра, где идут попытки, и пропускает тех,\n"
+                    "кто вдвое меньше (далеко за спотом) или втрое больше\n"
+                    "(проходит у камеры), а ждущих в улове выше полосы\n"
+                    "не считает началом попытки. Первые ~15 сэмплов\n"
+                    "попыток фильтр учится; выученное хранится с ROI дня."))
 
         # --- Слоумо: чекбокс + коэффициент, справа - «Дополнительно» ---
         slowmo_box = tk.Frame(self.params_grid)

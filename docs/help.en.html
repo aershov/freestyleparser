@@ -112,11 +112,14 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
       over from the first without a pause (told apart by boat, helmet and vest
       colour). Attempts may overlap in time. Off — one shared attempt while
       anyone is on the spot (old behaviour).</td></tr>
-  <tr><td>Ignore too small and too large</td><td>on</td><td>The scan learns
-      the typical size of an athlete in the hole and skips anyone half as big
-      (far behind the spot, waiting in the eddy) or three times as big (passing by
-      the camera). For the first ~15 attempt samples the filter only learns.
-      Works in both modes.</td></tr>
+  <tr><td>Ignore those not on the spot</td><td>on</td><td>The scan learns
+      the typical size of an athlete in the hole and the band of the frame
+      where attempts happen. It skips anyone half as big (far behind the spot)
+      or three times as big (passing by the camera); athletes waiting in the
+      eddy above that band do not start an attempt. The filter learns during
+      the first ~15 attempt samples; what it learns is saved with the day's ROI
+      and reused by the next scan (re-learned if the ROI changes). Works in
+      both modes.</td></tr>
   <tr><td>OSNet samples/s per attempt</td><td>3</td><td>How many vest
       embeddings per real second are taken inside an attempt for attribution.
       More — better recognition, slower processing. 1–2 is enough in good

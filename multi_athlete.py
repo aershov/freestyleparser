@@ -101,6 +101,41 @@ class SizeModel:
         return typ is None or SIZE_MIN_REL * typ <= h <= SIZE_MAX_REL * typ
 
 
+# --- полоса попыток по высоте ROI (тот же параметр size_filter) ---
+# Из-за перспективы ждущие в улове (у задней кромки) почти того же размера,
+# что и катающиеся, но выше в кадре. Полоса учится по центрам атлетов в
+# открытых попытках (одна на весь прогон дня): верх полосы = квантиль
+# BAND_Q центров по y минус BAND_MARGIN. Пока наблюдений меньше
+# BAND_MIN_OBS, полоса не действует. Атлет выше полосы попытку не
+# открывает (в обоих режимах) и не продолжает чужую (см. JUMP_GATE).
+BAND_MIN_OBS = 15
+BAND_HISTORY = 300
+BAND_Q = 0.1
+BAND_MARGIN = 0.05
+
+
+class BandModel:
+    """Верхняя граница полосы, где идут попытки (центр по y, доля кадра)."""
+
+    def __init__(self):
+        self.obs = deque(maxlen=BAND_HISTORY)
+        self.total = 0
+
+    def add(self, cy):
+        self.obs.append(float(cy))
+        self.total += 1
+
+    def top(self):
+        if len(self.obs) < BAND_MIN_OBS:
+            return None
+        return float(np.quantile(self.obs, BAND_Q)) - BAND_MARGIN
+
+    def above(self, cy):
+        """Выше полосы попыток (у задней кромки, в улове)?"""
+        top = self.top()
+        return top is not None and cy < top
+
+
 def has_person(unit):
     """Юнит с человеком? Синтетические юниты без поля person_box - да."""
     return unit.get('person_box', True) is not None
@@ -300,8 +335,9 @@ class MultiAthleteTracker:
     pixel_box/person_box_px/frame; возвращает (закрытые треки, события).
     Закрытый трек: start_time, end_time и поля превью."""
 
-    def __init__(self, rate, min_pause, min_strength, window_size):
+    def __init__(self, rate, min_pause, min_strength, window_size, band_model=None):
         self.rate = rate
+        self.band_model = band_model  # BandModel или None (фильтр выключен)
         self.min_pause = min_pause
         self.min_strength = min_strength
         self.window_size = window_size
@@ -459,6 +495,8 @@ class MultiAthleteTracker:
                 same = color_distance(color, tr.color) <= COLOR_SPLIT
             if same and t - end < self.min_pause:
                 return False
+        if self.band_model is not None and self.band_model.above(tr.med_cy()):
+            return False  # ждёт в улове / у задней кромки
         return self._comparable_to_lead(tr)
 
     def _comparable_to_lead(self, tr):

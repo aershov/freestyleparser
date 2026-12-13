@@ -542,11 +542,15 @@ class _Detector:
 
     def __init__(self, model, roi, video_file, analysis_rate, real_duration,
                  params, min_strength, attempt_number, callback, scan_mode=False,
-                 range_start=None, range_end=None, size_model=None):
+                 range_start=None, range_end=None, size_model=None,
+                 band_model=None):
         self.model = model
         # фильтр слишком мелких/крупных (multi_athlete.SizeModel, общий на
         # весь прогон); None - выключен
         self.size_model = size_model
+        # полоса попыток по высоте (multi_athlete.BandModel): выше неё -
+        # ждущие в улове, попытку не открывают; None - выключено
+        self.band_model = band_model
         self.roi = roi
         self.video_file = video_file
         self.rate = analysis_rate  # сэмплов в секунду реального времени
@@ -660,6 +664,11 @@ class _Detector:
                     by = box.xyxy[0].cpu().numpy()
                     if not self.size_model.accepts((by[3] - by[1]) / frame_h):
                         continue  # дальний за спотом / у камеры
+                if self.band_model is not None and not self.in_attempt \
+                        and class_name in YOLO_TARGET_CLASSES:
+                    by = box.xyxy[0].cpu().numpy()
+                    if self.band_model.above((by[1] + by[3]) / 2.0 / frame_h):
+                        continue  # в улове - попытку не открывает
                 if class_name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold:
                     person_detected_in_frame = True
                     if conf > best_conf_in_frame:
@@ -740,6 +749,9 @@ class _Detector:
         if has_detections and self.in_attempt and self.size_model is not None:
             bh = self.bbox_history[-1]
             self.size_model.add((bh[3] - bh[1]) / frame_h)
+        if has_detections and self.in_attempt and self.band_model is not None:
+            bh = self.bbox_history[-1]
+            self.band_model.add((bh[1] + bh[3]) / 2.0 / frame_h)
 
         if has_detections:
             self.detection_window.append(1)
@@ -820,7 +832,8 @@ class _MultiDetector(_Detector):
         super().__init__(*args, **kwargs)
         self.tracker = multi_athlete.MultiAthleteTracker(
             rate=self.rate, min_pause=self.min_pause,
-            min_strength=self.min_strength, window_size=self.window_size)
+            min_strength=self.min_strength, window_size=self.window_size,
+            band_model=self.band_model)
 
     def _units(self, small_frame, small_frame_original, results):
         fh, fw = small_frame.shape[:2]
@@ -862,6 +875,10 @@ class _MultiDetector(_Detector):
             for tr in self.tracker.open_tracks():
                 if tr.misses == 0 and tr.heights:
                     self.size_model.add(tr.heights[-1])
+        if self.band_model is not None:
+            for tr in self.tracker.open_tracks():
+                if tr.misses == 0 and tr.cys:
+                    self.band_model.add(tr.cys[-1])
         for kind, tr in events:
             if kind != 'start':
                 continue
@@ -1087,6 +1104,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     split_athletes = bool(params.get('split_athletes', 1.0))
     # фильтр слишком мелких/крупных: одна модель размера на весь прогон
     size_model = multi_athlete.SizeModel() if params.get('size_filter', 1.0) else None
+    band_model = multi_athlete.BandModel() if params.get('size_filter', 1.0) else None
     if model is None:
         _log(i18n.tr("Загрузка нейросети YOLO (при первом запуске - до ~20с)..."))
         model = load_yolo_model()
@@ -1206,7 +1224,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                  attempt_number=attempt_number, callback=callback,
                                  scan_mode=scan_mode,
                                  range_start=file_range_start, range_end=range_end,
-                                 size_model=size_model)
+                                 size_model=size_model,
+                                 band_model=band_model)
 
         file_t0 = time.time()
         last_hb = file_t0
@@ -1230,7 +1249,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                          callback=callback, scan_mode=scan_mode,
                                          range_start=file_range_start,
                                          range_end=range_end,
-                                         size_model=size_model)
+                                         size_model=size_model,
+                                 band_model=band_model)
                 sample_index += 1
                 if progress_callback is not None:
                     if stream is not None:
@@ -1275,6 +1295,10 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                  h=size_model.typical(), n=size_model.total,
                                  lo=size_model.typical() * multi_athlete.SIZE_MIN_REL,
                                  hi=size_model.typical() * multi_athlete.SIZE_MAX_REL))
+                if band_model is not None and band_model.top() is not None:
+                    _log(i18n.tr("  Полоса попыток: центр атлета ниже {y:.2f} высоты кадра "
+                                 "(выше - улово/задняя кромка, {n} наблюдений)",
+                                 y=band_model.top(), n=band_model.total))
             cap.release()
         if result is False:
             _kf_prefetch_cleanup()

@@ -349,10 +349,12 @@ def _scene(spans):
     for t in range(70):
         k = (t * 7) % 5
         boxes = []
-        for t0, t1, x, h in spans:
+        for span in spans:
+            t0, t1, x, h = span[:4]
+            yb = span[4] if len(span) > 4 else 150  # низ рамки, px
             if t0 <= t < t1:
                 bx = x + 6 * k
-                boxes.append(((bx, 150 - h, bx + max(10, h // 2), 150),
+                boxes.append(((bx, yb - h, bx + max(10, h // 2), yb),
                               0.6 + 0.03 * k))
         schedule.append(boxes)
     return schedule
@@ -366,7 +368,8 @@ def _scan(splitter_mod, schedule, split, size_filter):
               real_duration=70.0, params=dict(DEFAULT_PROCESSING_PARAMS),
               min_strength=0.3, attempt_number=1,
               callback=lambda a: got.append((a.start, a.end)) or True, scan_mode=True,
-              size_model=M.SizeModel() if size_filter else None)
+              size_model=M.SizeModel() if size_filter else None,
+              band_model=M.BandModel() if size_filter else None)
     img = np.full((200, 400, 3), 120, np.uint8)
     for t in range(70):
         assert det.process_sample(float(t), img) is not False
@@ -409,3 +412,45 @@ def test_nested_person_boxes_are_one_athlete():
     side = [{'box': (0.30, 0.30, 0.40, 0.60), 'conf': 0.7, 'cls': 'person'},
             {'box': (0.38, 0.30, 0.48, 0.60), 'conf': 0.6, 'cls': 'person'}]
     assert len(M.group_units(side)) == 2
+
+
+# --- полоса попыток по высоте (ждущие в улове выше полосы) ---
+
+def test_band_model_learns_then_marks_eddy():
+    bm = M.BandModel()
+    assert not bm.above(0.1)  # ещё учится
+    for i in range(M.BAND_MIN_OBS):
+        bm.add(0.5 + 0.01 * (i % 5))
+    assert bm.above(0.3)       # улово у задней кромки
+    assert not bm.above(0.5)
+
+
+def test_tracker_eddy_does_not_start_after_band_learned():
+    """Между заездами в бочке никого, в улове подгребает каякер того же
+    размера: попытку он не открывает, заехав в бочку - открывает."""
+    def tl(t):
+        if 5 <= t < 25:
+            return [(0.5, BLUE, 0.15, RIDER['hh'])]
+        if 30 <= t < 50:
+            return [(0.5, RED, RIDER['y'], RIDER['hh'])]
+        return []
+    bm = M.BandModel()
+    for _ in range(M.BAND_MIN_OBS):
+        bm.add(RIDER['y'])
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, band_model=bm)
+    out = []
+    for t in range(60):
+        units = [_unit(t, a[0], color=a[1], y=a[2], hh=a[3]) for a in tl(t)]
+        out += tr.step(float(t), units)[0]
+    out += tr.finish(60.0)
+    assert [o.start_time >= 30 for o in out] == [True]
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_eddy_band_blocks_start_in_both_modes(splitter_mod, split):
+    """Катающийся внизу кадра 2..30 (полоса выучена), потом каякер того же
+    размера у верхней кромки 36..50 - попытки нет; без фильтра - есть."""
+    spans = [(2, 30, 100, 40, 170), (36, 50, 250, 40, 60)]
+    assert len(_scan(splitter_mod, _scene(spans), split, size_filter=True)) == 1
+    assert len(_scan(splitter_mod, _scene(spans), split, size_filter=False)) == 2

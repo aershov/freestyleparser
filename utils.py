@@ -274,14 +274,38 @@ def open_capture(video_path, backend=None):
         return cap
 
 
+# какой бэкенд дал рабочий seek для файла: (путь, размер, mtime) -> backend
+# (None - дефолтный). Пробный seek на 90% длинного AVCHD у дефолтного
+# бэкенда идёт секунды (4 ГБ .mts - ~4 с) - без кэша это платилось на
+# каждом переходе плеера к следующей разметке этого файла.
+_SEEKABLE_BACKEND = {}
+
+
+def _file_sig(video_path):
+    try:
+        st = os.stat(video_path)
+        return (os.path.abspath(video_path), st.st_size, st.st_mtime)
+    except OSError:
+        return None
+
+
 def open_capture_seekable(video_path):
     """VideoCapture, в котором работает произвольный seek. Некоторые контейнеры
     (AVCHD .mts) OpenCV-FFMPEG не умеет искать по кадрам/времени (read у 98%
     длительности возвращает False) - плеер для последних попыток показывал
     пустой экран. Пробуем дефолтный бэкенд, при неудаче пробного seek -
-    перебираем платформенные (на macOS AVFOUNDATION ищет точно)."""
+    перебираем платформенные (на macOS AVFOUNDATION ищет точно).
+    Выбранный бэкенд запоминается для файла - повторное открытие без проб."""
+    sig = _file_sig(video_path)
+    if sig is not None and sig in _SEEKABLE_BACKEND:
+        cap = open_capture(video_path, _SEEKABLE_BACKEND[sig])
+        if cap.isOpened():
+            return cap
+        _SEEKABLE_BACKEND.pop(sig, None)
     cap = open_capture(video_path)
     if cap.isOpened() and _seek_probe_ok(cap):
+        if sig is not None:
+            _SEEKABLE_BACKEND[sig] = None
         return cap
     try:
         cap.release()
@@ -300,6 +324,8 @@ def open_capture_seekable(video_path):
         except Exception:
             continue
         if cap.isOpened() and _seek_probe_ok(cap):
+            if sig is not None:
+                _SEEKABLE_BACKEND[sig] = be
             return cap
         try:
             cap.release()

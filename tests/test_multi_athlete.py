@@ -780,3 +780,23 @@ def test_open_attempt_claims_athlete_in_zone_first():
     tr.step(5.0, [_zunit(5, 0.27, 0.57, True, hh=0.2), boat])
     tr.step(6.0, [_zunit(6, 0.37, 0.48, True, hh=0.08)])
     assert rider.seen_now
+
+
+def test_open_attempt_claims_boat_in_zone_first():
+    """00022 ~35 с (№47/№48): после лупа в брызгах верх атлета другого цвета
+    заводит свежий трек рядом; следующий сэмпл - одна лодка в зоне, чуть
+    ближе к свежему треку - достаётся открытой попытке, а не ему."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, zone=True)
+    for t in range(5):
+        tr.step(float(t), [_zunit(t, 0.37, 0.6, True, hh=0.2)])
+    rider = tr.tracks[0]
+    assert rider.in_attempt
+    tr.step(5.0, [])
+    tr.tracks.append(M.Track(2))
+    other = tr.tracks[-1]
+    other.last_box = (0.41, 0.43, 0.47, 0.73)
+    boat = _zunit(6, 0.42, 0.58, True, hh=0.3)
+    boat['person_box'] = None
+    tr.step(6.0, [boat])
+    assert rider.seen_now and not other.seen_now

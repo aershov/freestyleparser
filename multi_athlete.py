@@ -484,9 +484,12 @@ class MultiAthleteTracker:
                    for pi in persons):
                 out[ui] = None
                 continue
-            near = sorted((_center_dist(tr.last_box, u['box'], None), ti)
+            # как и у атлетов: лодку в зоне первой забирает открытая попытка
+            first = 0 if u.get('in_zone', True) else 1
+            near = sorted((0 if first == 0 and tr.in_attempt else 1,
+                           _center_dist(tr.last_box, u['box'], None), ti)
                           for ti, tr in enumerate(live))
-            near = [x for x in near if x[0] < BOAT_NEAR]
+            near = [(d, ti) for _f, d, ti in near if d < BOAT_NEAR]
             if not near:
                 rest.append(ui)
                 continue

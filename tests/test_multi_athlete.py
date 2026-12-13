@@ -270,7 +270,8 @@ class _FakeYolo:
     def __call__(self, frame, verbose=False):
         boxes = self.schedule[self.i]
         self.i += 1
-        return [type('R', (), {'boxes': [_Box(b, 0, c) for b, c in boxes]})()]
+        return [type('R', (), {'boxes': [_Box(b[0], b[2] if len(b) > 2 else 0, b[1])
+                                         for b in boxes]})()]
 
 
 @pytest.fixture
@@ -494,3 +495,24 @@ def test_far_jump_is_another_athlete():
     tr.step(1.0, [_unit(1, 0.9)])
     assert first.last_box[0] < 0.3  # старый трек юнит не получил
     assert any(t is not first and t.last_box[0] > 0.7 for t in tr.tracks)
+
+
+def test_single_mode_size_filter_keeps_fragments_of_accepted_athlete(splitter_mod):
+    """«выкл.»: обрывок лодки/весла у катающегося (мелкая рамка рядом с его
+    рамкой) - часть атлета, фильтр размера его не режет; одинокая мелкая
+    рамка вдали - режет."""
+    from utils import DEFAULT_PROCESSING_PARAMS
+    sm = M.SizeModel()
+    for _ in range(M.SIZE_MIN_OBS):
+        sm.add(0.25)
+    det = splitter_mod._Detector(
+        _FakeYolo([]), None, '/v/a.MTS', analysis_rate=1.0, real_duration=60.0,
+        params=dict(DEFAULT_PROCESSING_PARAMS), min_strength=0.3, attempt_number=1,
+        callback=lambda a: True, scan_mode=True, size_model=sm)
+    person = _Box((100, 100, 150, 150), 0, 0.8)     # 0.25 кадра 200 px
+    paddle = _Box((140, 140, 190, 150), 8, 0.5)     # 0.05 - обрывок у атлета
+    far = _Box((330, 20, 340, 30), 8, 0.5)          # 0.05 - вдали
+    res = [type('R', (), {'boxes': [person, paddle, far]})()]
+    allowed, _units = det._spot_filter(res, 400, 200)
+    assert id(person) in allowed and id(paddle) in allowed
+    assert id(far) not in allowed

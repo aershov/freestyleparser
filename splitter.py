@@ -644,6 +644,36 @@ class _Detector:
         self.last_results = results  # для профайлера атлетов (без 2го инференса)
         return small_frame, small_frame_original, results
 
+    def _spot_filter(self, results, frame_w, frame_h):
+        """Фильтр «не на споте» для одиночного режима: детекции группируются
+        в атлетов (multi_athlete.group_units), атлет проверяется по размеру
+        и (пока попытка не открыта) по полосе попыток. Возвращает
+        (id допущенных рамок, {id рамки: рамка её атлета}) или (None, None),
+        если фильтр выключен."""
+        if self.size_model is None and self.band_model is None:
+            return None, None
+        dets = []
+        for r in results:
+            for box in r.boxes:
+                name = self.model.names[int(box.cls[0].cpu().numpy())]
+                if name in YOLO_TARGET_CLASSES:
+                    xy = [float(v) for v in box.xyxy[0].cpu().numpy()]
+                    dets.append({'box': tuple(xy), 'conf': float(box.conf[0].cpu().numpy()),
+                                 'cls': name, 'ref': box})
+        allowed, unit_of = set(), {}
+        for u in multi_athlete.group_units(dets, (frame_w, frame_h)):
+            b = u['box']
+            h = (b[3] - b[1]) / frame_h
+            cy = (b[1] + b[3]) / 2.0 / frame_h
+            ok = self.size_model is None or self.size_model.accepts(h)
+            if ok and self.band_model is not None and not self.in_attempt:
+                ok = not self.band_model.above(cy)
+            for m in u['members']:
+                unit_of[id(m['ref'])] = b
+                if ok:
+                    allowed.add(id(m['ref']))
+        return allowed, unit_of
+
     def process_sample(self, current_sec, frame):
         """Обрабатывает один сэмпл. Возвращает AttemptInfo (попытка завершена),
         False (остановка по запросу callback) или None."""
@@ -655,20 +685,18 @@ class _Detector:
         best_conf_in_frame = 0
         best_box_in_frame = None
         best_person_box = None
+        # фильтр «не на споте» - по атлетам (человек + его лодка/весло), а не
+        # по отдельным рамкам: иначе обрывок лодки у катающегося у камеры
+        # отсекается как «мелкий» (00022 ~86 с)
+        allowed, unit_of = self._spot_filter(results, small_frame.shape[1], frame_h)
         for r in results:
             for box in r.boxes:
                 conf = float(box.conf[0].cpu().numpy())
                 cls = int(box.cls[0].cpu().numpy())
                 class_name = self.model.names[cls]
-                if self.size_model is not None and class_name in YOLO_TARGET_CLASSES:
-                    by = box.xyxy[0].cpu().numpy()
-                    if not self.size_model.accepts((by[3] - by[1]) / frame_h):
-                        continue  # дальний за спотом / у камеры
-                if self.band_model is not None and not self.in_attempt \
-                        and class_name in YOLO_TARGET_CLASSES:
-                    by = box.xyxy[0].cpu().numpy()
-                    if self.band_model.above((by[1] + by[3]) / 2.0 / frame_h):
-                        continue  # в улове - попытку не открывает
+                if allowed is not None and class_name in YOLO_TARGET_CLASSES \
+                        and id(box) not in allowed:
+                    continue  # дальний за спотом / у камеры / ждёт в улове
                 if class_name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold:
                     person_detected_in_frame = True
                     if conf > best_conf_in_frame:
@@ -746,12 +774,15 @@ class _Detector:
             if self.base_frame is None:
                 self.base_frame = small_frame_original
 
-        if has_detections and self.in_attempt and self.size_model is not None:
-            bh = self.bbox_history[-1]
-            self.size_model.add((bh[3] - bh[1]) / frame_h)
-        if has_detections and self.in_attempt and self.band_model is not None:
-            bh = self.bbox_history[-1]
-            self.band_model.add((bh[1] + bh[3]) / 2.0 / frame_h)
+        if has_detections and self.in_attempt and best_box_in_frame is not None:
+            # учим размер/полосу по атлету, в которого входит лучшая рамка
+            ub = unit_of.get(id(best_box_in_frame)) if unit_of else None
+            if ub is None:
+                ub = best_box_in_frame.xyxy[0].cpu().numpy()
+            if self.size_model is not None:
+                self.size_model.add((ub[3] - ub[1]) / frame_h)
+            if self.band_model is not None:
+                self.band_model.add((ub[1] + ub[3]) / 2.0 / frame_h)
 
         if has_detections:
             self.detection_window.append(1)

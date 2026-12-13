@@ -9,10 +9,10 @@ name: Build Windows EXE & Linux binary & macOS DMG
 #   и релиз (релиз - только по тегу).
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
     # labeled - чтобы метка full-build сразу запускала сборки
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
@@ -164,6 +164,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          # v2.0.0-alpha.1 и т.п. - pre-release; «последний релиз» GitHub
+          # выбирает по дате и semver (legacy), поэтому v1.x, выпущенный
+          # после v2.0.0, не перехватит ссылку на последний релиз
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'legacy' }}
           files: |
             dist/FreestyleParser-windows-x64-${{ env.APP_VERSION }}.zip
             dist/FreestyleParser-setup-*.exe
@@ -240,6 +245,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          # v2.0.0-alpha.1 и т.п. - pre-release; «последний релиз» GitHub
+          # выбирает по дате и semver (legacy), поэтому v1.x, выпущенный
+          # после v2.0.0, не перехватит ссылку на последний релиз
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'legacy' }}
           files: dist/FreestyleParser-linux-x64-${{ env.APP_VERSION }}
 
   build-macos:
@@ -329,4 +339,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          # v2.0.0-alpha.1 и т.п. - pre-release; «последний релиз» GitHub
+          # выбирает по дате и semver (legacy), поэтому v1.x, выпущенный
+          # после v2.0.0, не перехватит ссылку на последний релиз
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'legacy' }}
           files: dist/FreestyleParser-macos-arm64-${{ env.APP_VERSION }}.dmg

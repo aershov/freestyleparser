@@ -955,11 +955,17 @@ class _MultiDetector(_Detector):
         if self.size_model is not None:
             # обрывки атлета открытой попытки (лодка/рука из брызг,
             # перевёрнутая лодка) фильтр размера не режет
+            # (только как продолжение: нового трека такой обрывок не заводит)
             open_tr = self.tracker.open_tracks()
-            units = [u for u in units
-                     if self.size_model.accepts(u['box'][3] - u['box'][1])
-                     or any(multi_athlete._center_dist(u['box'], tr.last_box, None)
-                            <= self.tracker._jump_gate(tr) for tr in open_tr)]
+            kept = []
+            for u in units:
+                if self.size_model.accepts(u['box'][3] - u['box'][1]):
+                    kept.append(u)
+                elif any(multi_athlete._center_dist(u['box'], tr.last_box, None)
+                         <= self.tracker._jump_gate(tr) for tr in open_tr):
+                    u['fragment'] = True
+                    kept.append(u)
+            units = kept
         return units
 
     def process_sample(self, current_sec, frame):

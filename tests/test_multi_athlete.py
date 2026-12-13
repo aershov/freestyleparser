@@ -754,3 +754,29 @@ def test_min_duration_has_half_sample_slack(splitter_mod):
         return r is not None
     assert fin(10.0, 11.92, 0.48) and not fin(10.0, 11.92, 0.0)
     assert not fin(10.0, 10.96, 0.48)
+
+
+def test_unmatched_fragment_does_not_start_new_track():
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    u = _unit(0, 0.5)
+    u['fragment'] = True
+    tr.step(0.0, [u])
+    assert tr.tracks == []
+
+
+def test_open_attempt_claims_athlete_in_zone_first():
+    """00022 ~182 с: рядом с катающимся (попытка открыта) трек одинокой
+    лодки без попытки; в брызгах от катающегося видна верхняя часть, чуть
+    ближе к лодке - достаётся открытой попытке, а не лодке."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, zone=True)
+    for t in range(5):
+        tr.step(float(t), [_zunit(t, 0.27, 0.57, True, hh=0.2)])
+    rider = tr.tracks[0]
+    assert rider.in_attempt
+    boat = _zunit(5, 0.42, 0.36, False, hh=0.05)
+    boat['person_box'] = None
+    tr.step(5.0, [_zunit(5, 0.27, 0.57, True, hh=0.2), boat])
+    tr.step(6.0, [_zunit(6, 0.37, 0.48, True, hh=0.08)])
+    assert rider.seen_now

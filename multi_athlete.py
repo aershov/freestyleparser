@@ -459,10 +459,15 @@ class MultiAthleteTracker:
                     if pd > self._jump_gate(tr) \
                             or self._takeover(tr, u) or self._size_jump(tr, u):
                         continue
-                    pairs.append((pd + 0.5 * cd, ti, ui))
+                    # открытая попытка первой забирает атлета в зоне входа:
+                    # иначе в брызгах его перехватывает соседний трек без
+                    # попытки (лодка/ждущий рядом) и попытка рвётся
+                    # (00022 ~182 с)
+                    first = 0 if tr.in_attempt and u.get('in_zone', True) else 1
+                    pairs.append((first, pd + 0.5 * cd, ti, ui))
             pairs.sort()
             used_u = set()
-            for _cost, ti, ui in pairs:
+            for _first, _cost, ti, ui in pairs:
                 if ti in used_t or ui in used_u:
                     continue
                 used_t.add(ti)
@@ -505,6 +510,8 @@ class MultiAthleteTracker:
             if ui in matched and matched[ui] is None:
                 continue  # лодка у занятого трека - часть его атлета
             tr = matched.get(ui)
+            if tr is None and u.get('fragment'):
+                continue  # обрывок (вне фильтра размера) - только продолжение
             if tr is None:
                 tr = Track(self.window_size)
                 self.tracks.append(tr)

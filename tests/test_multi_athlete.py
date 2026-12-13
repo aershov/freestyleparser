@@ -708,3 +708,20 @@ def test_unseen_hold_in_both_modes(splitter_mod, split):
     spans = [(2, 20, 100, 40, 170), (22, 35, 100, 40, 170)]
     got = _scan(splitter_mod, _scene(spans), split, size_filter=False, entry_zone=zone)
     assert len(got) == 1
+
+
+
+def test_size_jump_inside_zone_is_same_athlete():
+    """00022 ~182 с: в брызгах от катающегося (0.41) видна только верхняя
+    часть (0.16), и она в зоне - тот же атлет; такой же скачок к мелкому
+    вне зоны (ждущий в улове) - другой."""
+    def mk(zone_small):
+        tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                                   window_size=2, zone=True)
+        for t in range(4):
+            tr.step(float(t), [_zunit(t, 0.4, 0.6, True, hh=0.2)])
+        rider = tr.tracks[0]
+        tr.step(4.0, [_zunit(4, 0.45, 0.55, zone_small, hh=0.07)])
+        return rider
+    assert mk(True).last_box[3] - mk(True).last_box[1] < 0.2   # продолжил (×2.9)
+    assert mk(False).last_box[3] - mk(False).last_box[1] > 0.3  # не продолжил

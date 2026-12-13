@@ -689,9 +689,14 @@ class _Detector:
                     dets.append({'box': tuple(xy), 'conf': float(box.conf[0].cpu().numpy()),
                                  'cls': name, 'ref': (ri, bi)})
         allowed, in_zone, unit_of = set(), set(), {}
+        # рядом с атлетом открытой попытки - его обрывок (лодка из брызг,
+        # перевёрнутая лодка): фильтр размера не режет
+        last = self.bbox_history[-1] if self.in_attempt and self.bbox_history else None
         for u in multi_athlete.group_units(dets, (frame_w, frame_h)):
             b = u['box']
-            ok = self.size_model is None or self.size_model.accepts((b[3] - b[1]) / frame_h)
+            ok = self.size_model is None or self.size_model.accepts((b[3] - b[1]) / frame_h) \
+                or (last is not None and multi_athlete._center_dist(
+                    b, last[:4], (frame_w, frame_h)) <= multi_athlete.JUMP_GATE)
             zone = self._unit_in_zone(b, frame_w, frame_h)
             for m in u['members']:
                 unit_of[m['ref']] = b
@@ -945,8 +950,13 @@ class _MultiDetector(_Detector):
             u['roi_center'] = self.roi_center_norm
             u['in_zone'] = self._unit_in_zone((x1, y1, x2, y2), fw, fh)
         if self.size_model is not None:
+            # обрывки атлета открытой попытки (лодка/рука из брызг,
+            # перевёрнутая лодка) фильтр размера не режет
+            open_tr = self.tracker.open_tracks()
             units = [u for u in units
-                     if self.size_model.accepts(u['box'][3] - u['box'][1])]
+                     if self.size_model.accepts(u['box'][3] - u['box'][1])
+                     or any(multi_athlete._center_dist(u['box'], tr.last_box, None)
+                            <= self.tracker._jump_gate(tr) for tr in open_tr)]
         return units
 
     def process_sample(self, current_sec, frame):

@@ -725,3 +725,13 @@ def test_size_jump_inside_zone_is_same_athlete():
         return rider
     assert mk(True).last_box[3] - mk(True).last_box[1] < 0.2   # продолжил (×2.9)
     assert mk(False).last_box[3] - mk(False).last_box[1] > 0.3  # не продолжил
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_size_filter_keeps_fragment_next_to_open_attempt(splitter_mod, split):
+    """Переворот: атлет 40 px (фильтр выучен), потом от него в брызгах
+    только обрывок 8 px рядом - попытка продолжается на обрывке; такой же
+    обрывок вдали без открытой попытки - отсекается."""
+    spans = [(2, 30, 100, 40, 170), (30, 40, 110, 8, 165), (50, 62, 300, 8, 165)]
+    got = _scan(splitter_mod, _scene(spans), split, size_filter=True)
+    assert len(got) == 1 and got[0][1] >= 38

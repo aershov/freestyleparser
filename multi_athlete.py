@@ -42,8 +42,30 @@ COLOR_ALPHA = 0.3
 POS_GATE = 0.45
 # лодка прикрепляется к человеку, если перекрывает его рамку на эту долю
 BOAT_ATTACH = 0.2
+# лодка/весло (boat/surfboard) без пересечения с человеком прикрепляется к
+# ближайшему человеку, если центры ближе этой доли кадра; юнит из одной
+# лодки рядом с живым треком (на том же расстоянии) - часть этого трека
+BOAT_NEAR = 0.2
 # штраф превью за сэмпл, где в кадре есть другие атлеты
 THUMB_CROWD_PENALTY = 1.0
+
+# --- очередь в улове ---
+# Когда попытка уже открыта, новый трек открывает ДОПОЛНИТЕЛЬНУЮ попытку,
+# только если он сопоставим с катающимся («главным» - самым крупным
+# открытым треком): медианная высота рамки не меньше ACTIVE_REL_SIZE от
+# высоты главного и центр не выше центра главного больше чем на
+# ACTIVE_MAX_DY (доля высоты ROI). Мелкие и дальние (ожидающие в улове)
+# попытку не открывают, но трекаются: заехав в бочку и став крупными,
+# откроют её с этого момента.
+ACTIVE_REL_SIZE = 0.7
+ACTIVE_MAX_DY = 0.2
+# по скольким последним наблюдениям трека считается медиана высоты/положения
+SIZE_WINDOW = 3
+
+
+def has_person(unit):
+    """Юнит с человеком? Синтетические юниты без поля person_box - да."""
+    return unit.get('person_box', True) is not None
 
 
 def hue_hist(crop_hsv):
@@ -91,13 +113,25 @@ def iou(a, b):
     return inter / ua if ua > 0 else 0.0
 
 
-def group_units(dets):
+def _center_dist(a, b, size):
+    """Расстояние между центрами рамок в долях кадра (size = (w, h);
+    None - рамки уже нормированы)."""
+    w, h = size if size else (1.0, 1.0)
+    ax, ay = (a[0] + a[2]) / 2.0 / w, (a[1] + a[3]) / 2.0 / h
+    bx, by = (b[0] + b[2]) / 2.0 / w, (b[1] + b[3]) / 2.0 / h
+    return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+
+
+def group_units(dets, size=None):
     """Детекции сэмпла -> юниты (атлеты).
 
     dets: [{'box': (x1,y1,x2,y2), 'conf': float, 'cls': 'person'|'boat'|...}].
+    size: (ширина, высота) кадра для BOAT_NEAR; None - рамки нормированы.
     Каждый человек - свой юнит (двое рядом не сливаются); лодка
-    прикрепляется к человеку, которого перекрывает сильнее всего, иначе
-    становится отдельным юнитом. Юнит: {'box', 'conf', 'person_box'}."""
+    прикрепляется к человеку, которого перекрывает сильнее всего; без
+    перекрытия - к ближайшему человеку в пределах BOAT_NEAR (рамка юнита
+    при этом не растёт - лодка может быть чужой), иначе становится
+    отдельным юнитом. Юнит: {'box', 'conf', 'person_box'}."""
     persons = [d for d in dets if d['cls'] == 'person']
     others = [d for d in dets if d['cls'] != 'person']
     units = [{'box': list(p['box']), 'conf': p['conf'], 'person_box': p['box']}
@@ -116,6 +150,16 @@ def group_units(dets):
             best['box'] = [min(b[0], o['box'][0]), min(b[1], o['box'][1]),
                            max(b[2], o['box'][2]), max(b[3], o['box'][3])]
             best['conf'] = max(best['conf'], o['conf'])
+            continue
+        near, near_d = None, BOAT_NEAR
+        for u in units:
+            if u['person_box'] is None:
+                continue
+            d = _center_dist(u['person_box'], o['box'], size)
+            if d < near_d:
+                near, near_d = u, d
+        if near is not None:
+            near['conf'] = max(near['conf'], o['conf'])
         else:
             # лодка без человека: одна лодка рядом с другой - один юнит
             merged = None
@@ -147,6 +191,9 @@ class Track:
         self.last_box = None      # нормированная рамка последнего юнита
         self.color = None
         self.color_obs = 0
+        # высота и центр по y последних наблюдений - «главный» против очереди
+        self.heights = deque(maxlen=max(window_size, SIZE_WINDOW))
+        self.cys = deque(maxlen=max(window_size, SIZE_WINDOW))
         # превью и данные для AttemptInfo
         self.thumb_score = None
         self.thumb_t = None
@@ -159,6 +206,12 @@ class Track:
     def center(self):
         b = self.last_box
         return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+
+    def med_height(self):
+        return float(np.median(self.heights)) if self.heights else 0.0
+
+    def med_cy(self):
+        return float(np.median(self.cys)) if self.cys else 0.5
 
     def color_known(self):
         return self.color is not None and self.color_obs >= COLOR_MIN_OBS
@@ -209,34 +262,69 @@ class MultiAthleteTracker:
     # --- сопоставление ---
 
     def _compatible(self, track, unit):
-        if not track.color_known() or unit.get('color') is None \
+        # цвет - только у юнитов с человеком (отдельная лодка/весло - нет)
+        if not has_person(unit) or not track.color_known() or unit.get('color') is None \
                 or unit.get('mass', 0.0) < COLOR_MIN_MASS:
             return True, 0.0
         d = color_distance(track.color, unit['color'])
         return d <= COLOR_SPLIT, d
 
     def _match(self, units):
-        """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track}."""
+        """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track};
+        None - юнит-лодка поглощён соседним атлетом (нового трека нет).
+        Сначала юниты с человеком; юнит из одной лодки/весла рядом
+        (BOAT_NEAR) с человеком сэмпла или с живым треком - часть этого
+        атлета, иначе (переворот, атлет под водой) сопоставляется как обычно."""
         live = [tr for tr in self.tracks if tr.last_box is not None]
-        pairs = []
-        for ti, tr in enumerate(live):
-            for ui, u in enumerate(units):
-                ok, cd = self._compatible(tr, u)
-                if not ok:
+        used_t, out = set(), {}
+
+        def greedy(idx):
+            pairs = []
+            for ti, tr in enumerate(live):
+                if ti in used_t:
                     continue
-                c = ((u['box'][0] + u['box'][2]) / 2.0, (u['box'][1] + u['box'][3]) / 2.0)
-                pd = ((c[0] - tr.center[0]) ** 2 + (c[1] - tr.center[1]) ** 2) ** 0.5
-                if pd > POS_GATE and not (len(live) == 1 and len(units) == 1):
+                for ui in idx:
+                    u = units[ui]
+                    ok, cd = self._compatible(tr, u)
+                    if not ok:
+                        continue
+                    pd = _center_dist(u['box'], tr.last_box, None)
+                    if pd > POS_GATE and not (len(live) == 1 and len(units) == 1):
+                        continue
+                    pairs.append((pd + 0.5 * cd, ti, ui))
+            pairs.sort()
+            used_u = set()
+            for _cost, ti, ui in pairs:
+                if ti in used_t or ui in used_u:
                     continue
-                pairs.append((pd + 0.5 * cd, ti, ui))
-        pairs.sort()
-        used_t, used_u, out = set(), set(), {}
-        for _cost, ti, ui in pairs:
-            if ti in used_t or ui in used_u:
+                used_t.add(ti)
+                used_u.add(ui)
+                out[ui] = live[ti]
+
+        persons = [ui for ui, u in enumerate(units) if has_person(u)]
+        greedy(persons)
+        rest = []
+        for ui, u in enumerate(units):
+            if has_person(u):
                 continue
-            used_t.add(ti)
-            used_u.add(ui)
-            out[ui] = live[ti]
+            if any(_center_dist(units[pi]['box'], u['box'], None) < BOAT_NEAR
+                   for pi in persons):
+                out[ui] = None
+                continue
+            near = sorted((_center_dist(tr.last_box, u['box'], None), ti)
+                          for ti, tr in enumerate(live))
+            near = [x for x in near if x[0] < BOAT_NEAR]
+            if not near:
+                rest.append(ui)
+                continue
+            free = [x for x in near if x[1] not in used_t]
+            if free:
+                ti = free[0][1]
+                used_t.add(ti)
+                out[ui] = live[ti]
+            else:
+                out[ui] = None
+        greedy(rest)
         return out
 
     # --- шаг ---
@@ -246,6 +334,8 @@ class MultiAthleteTracker:
         crowd = len(units) > 1
         seen = set()
         for ui, u in enumerate(units):
+            if ui in matched and matched[ui] is None:
+                continue  # лодка у занятого трека - часть его атлета
             tr = matched.get(ui)
             if tr is None:
                 tr = Track(self.window_size)
@@ -276,7 +366,10 @@ class MultiAthleteTracker:
         box = u['box']
         tr.last_box = box
         tr.bbox_history.append((box[0], box[1], box[2], box[3], u['conf']))
-        tr.update_color(u.get('color'), u.get('mass', 0.0))
+        tr.heights.append(box[3] - box[1])
+        tr.cys.append((box[1] + box[3]) / 2.0)
+        if has_person(u):
+            tr.update_color(u.get('color'), u.get('mass', 0.0))
         thr = self.min_strength * 0.3 if tr.in_attempt else self.min_strength
         strong = tr.strength() >= thr
         tr.det_window.append(1 if strong else 0)
@@ -314,7 +407,18 @@ class MultiAthleteTracker:
                 same = color_distance(color, tr.color) <= COLOR_SPLIT
             if same and t - end < self.min_pause:
                 return False
-        return True
+        return self._comparable_to_lead(tr)
+
+    def _comparable_to_lead(self, tr):
+        """Нет открытых попыток - можно (как раньше). Иначе - только если
+        трек сопоставим с главным: не мелкий и не выше его (очередь в улове)."""
+        others = [o for o in self.open_tracks() if o is not tr]
+        if not others:
+            return True
+        lead = max(others, key=lambda o: o.med_height())
+        if tr.med_height() < ACTIVE_REL_SIZE * lead.med_height():
+            return False
+        return tr.med_cy() >= lead.med_cy() - ACTIVE_MAX_DY
 
     def open_tracks(self):
         return [tr for tr in self.tracks if tr.in_attempt]

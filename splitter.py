@@ -820,7 +820,7 @@ class _MultiDetector(_Detector):
                 if name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold:
                     x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].cpu().numpy()]
                     dets.append({'box': (x1, y1, x2, y2), 'conf': conf, 'cls': name})
-        units = multi_athlete.group_units(dets)
+        units = multi_athlete.group_units(dets, (fw, fh))
         hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV) if units else None
         for u in units:
             x1, y1, x2, y2 = [int(round(v)) for v in u['box']]

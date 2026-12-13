@@ -15,24 +15,26 @@ def _hist(b):
     return h
 
 
-def _unit(t, x, y=0.5, color=None):
+def _unit(t, x, y=0.5, color=None, hh=0.08):
     """Атлет «болтается» в бочке: рамка сдвигается каждый сэмпл -> сила
     сигнала выше порога (как у живого атлета, а не у стоящего на берегу)."""
     k = (int(t) * 7) % 5  # разное положение у любых двух соседних сэмплов
     cx = x + 0.03 * (k - 2)
-    return {'box': (cx - 0.06, y - 0.08, cx + 0.06, y + 0.08),
+    return {'box': (cx - 0.06, y - hh, cx + 0.06, y + hh),
             'conf': 0.6 + 0.03 * k,
             'color': _hist(color) if color is not None else None,
             'mass': 0.3 if color is not None else 0.0}
 
 
 def run(timeline, duration):
-    """timeline(t) -> список (x, color) атлетов в кадре; -> [(start, end)]."""
+    """timeline(t) -> список (x, color[, y, hh]) атлетов в кадре;
+    -> [(start, end)]."""
     tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
                                window_size=2)
     out = []
     for t in range(duration):
-        units = [_unit(t, x, color=c) for x, c in timeline(t)]
+        units = [_unit(t, a[0], color=a[1], y=a[2] if len(a) > 2 else 0.5,
+                       hh=a[3] if len(a) > 3 else 0.08) for a in timeline(t)]
         closed, _ev = tr.step(float(t), units)
         out += [(c.start_time, c.end_time) for c in closed]
     out += [(c.start_time, c.end_time) for c in tr.finish(float(duration))]
@@ -125,6 +127,71 @@ def test_case3_same_color_stays_one():
             return [(0.5, RED)]
         return []
     assert len(run(tl, 80)) == 1
+
+
+RIDER = dict(y=0.6, hh=0.15)   # катающийся в бочке: крупный, ближе к камере
+QUEUE = dict(y=0.12, hh=0.04)  # ожидающие в улове: мелкие, у верхней кромки
+
+
+def test_queue_in_eddy_does_not_add_attempts():
+    """Катается один, за ним в улове 3 подгребающих - одна попытка."""
+    def tl(t):
+        units = []
+        if 5 <= t < 40:
+            units.append((0.5, RED, RIDER['y'], RIDER['hh']))
+        if 8 <= t < 35:
+            units += [(x, BLUE, QUEUE['y'], QUEUE['hh']) for x in (0.2, 0.5, 0.8)]
+        return units
+    att = run(tl, 60)
+    assert len(att) == 1
+    s, e = att[0]
+    assert s <= 7 and 40 <= e <= 43
+
+
+def test_queue_athlete_takes_over_without_pause():
+    """B ждёт в улове, пока катается A; A уходит, B сразу заезжает -
+    две попытки."""
+    def tl(t):
+        units = []
+        if 5 <= t < 30:
+            units.append((0.5, RED, RIDER['y'], RIDER['hh']))
+        if 10 <= t < 30:
+            units.append((0.8, BLUE, QUEUE['y'], QUEUE['hh']))
+        if 30 <= t < 60:
+            units.append((0.5, BLUE, RIDER['y'], RIDER['hh']))
+        return units
+    att = run(tl, 80)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert sa <= 7 and ea <= 33
+    assert 30 <= sb <= 32 and eb >= 60
+
+
+def test_boat_near_person_is_same_athlete():
+    """Лодка рядом с человеком без пересечения (YOLO нашёл её отдельно) -
+    не второй атлет: ни в группировке, ни в трекере."""
+    dets = [{'box': (0.40, 0.40, 0.50, 0.55), 'conf': 0.8, 'cls': 'person'},
+            {'box': (0.52, 0.50, 0.62, 0.58), 'conf': 0.5, 'cls': 'boat'}]
+    assert len(M.group_units(dets)) == 1
+    dets_px = [{'box': (400, 200, 500, 275), 'conf': 0.8, 'cls': 'person'},
+               {'box': (520, 250, 620, 290), 'conf': 0.5, 'cls': 'surfboard'}]
+    assert len(M.group_units(dets_px, (1000, 500))) == 1
+
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    out = []
+    for t in range(50):
+        if not 5 <= t < 40:
+            out += tr.step(float(t), [])[0]
+            continue
+        person = _unit(t, 0.5, color=RED)
+        k = (t * 3) % 4
+        boat = {'box': (0.52 + 0.02 * k, 0.50, 0.60 + 0.02 * k, 0.56), 'conf': 0.5,
+                'color': _hist(BLUE), 'mass': 0.3, 'person_box': None}
+        out += tr.step(float(t), [person, boat])[0]
+        assert len(tr.tracks) == 1
+    out += tr.finish(50.0)
+    assert len(out) == 1
 
 
 def test_static_person_is_not_attempt():

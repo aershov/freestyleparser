@@ -339,7 +339,7 @@ def test_size_model_learns_then_filters():
         sm.add(0.25)
     assert sm.typical() == pytest.approx(0.25)
     assert sm.accepts(0.2) and sm.accepts(0.45)
-    assert not sm.accepts(0.1)   # далеко за спотом
+    assert not sm.accepts(0.07)  # далеко за спотом (<0.33 типичного)
     assert not sm.accepts(0.8)   # у камеры
 
 
@@ -361,7 +361,7 @@ def _scene(spans):
     return schedule
 
 
-def _scan(splitter_mod, schedule, split, size_filter):
+def _scan(splitter_mod, schedule, split, size_filter, entry_zone=None):
     from utils import DEFAULT_PROCESSING_PARAMS
     got = []
     cls = splitter_mod._MultiDetector if split else splitter_mod._Detector
@@ -370,7 +370,7 @@ def _scan(splitter_mod, schedule, split, size_filter):
               min_strength=0.3, attempt_number=1,
               callback=lambda a: got.append((a.start, a.end)) or True, scan_mode=True,
               size_model=M.SizeModel() if size_filter else None,
-              band_model=M.BandModel() if size_filter else None)
+              entry_zone=entry_zone)
     img = np.full((200, 400, 3), 120, np.uint8)
     for t in range(70):
         assert det.process_sample(float(t), img) is not False
@@ -415,74 +415,102 @@ def test_nested_person_boxes_are_one_athlete():
     assert len(M.group_units(side)) == 2
 
 
-# --- полоса попыток по высоте (ждущие в улове выше полосы) ---
+# --- зона входа: попытку открывает только заехавший в бочку ---
 
-def test_band_model_learns_then_marks_eddy():
-    bm = M.BandModel()
-    assert not bm.above(0.1)  # ещё учится
-    for i in range(M.BAND_MIN_OBS):
-        bm.add(0.5 + 0.01 * (i % 5))
-    assert bm.above(0.3)       # улово у задней кромки
-    assert not bm.above(0.5)
+def _zunit(t, x, y, zone, hh=RIDER['hh']):
+    u = _unit(t, x, y=y, hh=hh)
+    u['in_zone'] = zone
+    return u
 
 
-def test_tracker_eddy_does_not_start_after_band_learned():
-    """Между заездами в бочке никого, в улове подгребает каякер того же
-    размера: попытку он не открывает, заехав в бочку - открывает."""
-    def tl(t):
-        if 5 <= t < 25:
-            return [(0.5, BLUE, 0.15, RIDER['hh'])]
-        if 30 <= t < 50:
-            return [(0.5, RED, RIDER['y'], RIDER['hh'])]
-        return []
-    bm = M.BandModel()
-    for _ in range(M.BAND_MIN_OBS):
-        bm.add(RIDER['y'])
+def run_zone(timeline, duration):
+    """timeline(t) -> [(x, y, in_zone[, hh])]; трекер с зоной входа ->
+    [(start, end)]."""
     tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
-                               window_size=2, band_model=bm)
+                               window_size=2, zone=True)
     out = []
-    for t in range(60):
-        units = [_unit(t, a[0], color=a[1], y=a[2], hh=a[3]) for a in tl(t)]
-        out += tr.step(float(t), units)[0]
-    out += tr.finish(60.0)
-    assert [o.start_time >= 30 for o in out] == [True]
+    for t in range(duration):
+        units = [_zunit(t, *a) for a in timeline(t)]
+        out += [(c.start_time, c.end_time) for c in tr.step(float(t), units)[0]]
+    out += [(c.start_time, c.end_time) for c in tr.finish(float(duration))]
+    return sorted(out)
+
+
+def test_zone_passing_by_does_not_open_attempt():
+    """Проплыл через ROI мимо бочки (зону не задел) - попытки нет."""
+    assert run_zone(lambda t: [(0.1 + 0.02 * t, 0.3, False)] if 5 <= t < 30 else [], 40) == []
+
+
+def test_zone_waiter_in_eddy_then_rides_starts_at_approach():
+    """Ждёт в улове 5..19 (вне зоны) - попытки нет; заехал в бочку на 20 -
+    попытка с сэмпла подхода (19), а не с момента подтверждения."""
+    def tl(t):
+        if 5 <= t < 20:
+            return [(0.5, 0.42, False)]   # у кромки бочки, сдвиг до бочки < JUMP_GATE
+        if 20 <= t < 40:
+            return [(0.5, RIDER['y'], True)]
+        return []
+    att = run_zone(tl, 50)
+    assert len(att) == 1
+    s, e = att[0]
+    assert s == 19 and e == 39
+
+
+def test_zone_first_appearance_inside_zone_is_start():
+    att = run_zone(lambda t: [(0.5, RIDER['y'], True)] if 10 <= t < 30 else [], 40)
+    assert att == [(10.0, 29.0)]
+
+
+def test_zone_loop_outside_for_one_sample_keeps_attempt():
+    """Петля: один сэмпл лодка над уловом (вне зоны) - попытка не рвётся."""
+    def tl(t):
+        if 5 <= t < 40:
+            return [(0.5, 0.3 if t in (15, 25) else RIDER['y'], t not in (15, 25))]
+        return []
+    assert len(run_zone(tl, 50)) == 1
+
+
+def test_zone_washed_out_into_eddy_closes_at_last_in_zone():
+    """Смыло и сел в улово, но в ROI (виден) - попытка закрылась, конец -
+    последний сэмпл в зоне."""
+    def tl(t):
+        if 5 <= t < 20:
+            return [(0.5, RIDER['y'], True)]
+        if 20 <= t < 45:
+            return [(0.5, 0.3, False)]
+        return []
+    att = run_zone(tl, 50)
+    assert att == [(5.0, 19.0)]
+
+
+def test_zone_waiter_does_not_take_over_washed_out_track():
+    """00011 ~124 с: A смыло, через сэмпл рядом мелкий ждущий B вне зоны -
+    не продолжение A; A закрылась на последнем сэмпле в зоне, B заехав
+    в бочку - своя попытка."""
+    def tl(t):
+        if 5 <= t < 24:
+            return [(0.4, RIDER['y'], True)]
+        if 25 <= t < 29:
+            return [(0.5, 0.35, False, 0.06)]
+        if 29 <= t < 50:
+            return [(0.5, RIDER['y'], True)]
+        return []
+    att = run_zone(tl, 60)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert ea == 23 and 28 <= sb <= 29 and eb == 49
 
 
 @pytest.mark.parametrize('split', [False, True])
-def test_eddy_band_blocks_start_in_both_modes(splitter_mod, split):
-    """Катающийся внизу кадра 2..30 (полоса выучена), потом каякер того же
-    размера у верхней кромки 36..50 - попытки нет; без фильтра - есть."""
+def test_entry_zone_in_both_modes(splitter_mod, split):
+    """Кадр 200x400, зона входа - нижняя половина. Каякер у верхней кромки
+    36..50 (низ рамки 60 px = 30%) попытку не открывает; катающийся 2..30
+    (низ 170 px) - открывает, начало - первое появление."""
+    zone = [[0, 50], [100, 50], [100, 100], [0, 100]]
     spans = [(2, 30, 100, 40, 170), (36, 50, 250, 40, 60)]
-    assert len(_scan(splitter_mod, _scene(spans), split, size_filter=True)) == 1
+    got = _scan(splitter_mod, _scene(spans), split, size_filter=False, entry_zone=zone)
+    assert len(got) == 1 and got[0][0] <= 2.5
     assert len(_scan(splitter_mod, _scene(spans), split, size_filter=False)) == 2
-
-
-def test_eddy_athlete_does_not_continue_washed_out_attempt():
-    """00011 ~124 с: A смыло, через сэмпл ждущий в улове B (в стороне и
-    выше полосы) - не продолжение A; A закрывается, B открывает свою
-    попытку, только заехав в бочку."""
-    def tl(t):
-        if 5 <= t < 24:
-            return [(0.3, None, RIDER['y'], RIDER['hh'])]
-        if 25 <= t < 29:
-            return [(0.6, None, 0.15, RIDER['hh'])]
-        if 29 <= t < 50:
-            return [(0.5, None, RIDER['y'], RIDER['hh'])]
-        return []
-    bm = M.BandModel()
-    for _ in range(M.BAND_MIN_OBS):
-        bm.add(RIDER['y'])
-    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
-                               window_size=2, band_model=bm)
-    out = []
-    for t in range(60):
-        units = [_unit(t, a[0], color=a[1], y=a[2], hh=a[3]) for a in tl(t)]
-        out += tr.step(float(t), units)[0]
-    out += tr.finish(60.0)
-    att = sorted((o.start_time, o.end_time) for o in out)
-    assert len(att) == 2
-    (sa, ea), (sb, eb) = att
-    assert ea <= 27 and 29 <= sb <= 31 and eb >= 50
 
 
 def test_far_jump_is_another_athlete():
@@ -513,20 +541,22 @@ def test_single_mode_size_filter_keeps_fragments_of_accepted_athlete(splitter_mo
     paddle = _Box((140, 140, 190, 150), 8, 0.5)     # 0.05 - обрывок у атлета
     far = _Box((330, 20, 340, 30), 8, 0.5)          # 0.05 - вдали
     res = [type('R', (), {'boxes': [person, paddle, far]})()]
-    allowed, _units = det._spot_filter(res, 400, 200)
+    allowed, _zone, _units = det._spot_filter(res, 400, 200)
     assert id(person) in allowed and id(paddle) in allowed
     assert id(far) not in allowed
 
 
 def test_learned_seed_and_export():
-    sm, bm = M.SizeModel(), M.BandModel()
-    assert M.export_learned(sm, bm) == {}
+    sm = M.SizeModel()
+    assert M.export_learned(sm) == {}
     sm.seed(0.22)
-    bm.seed(0.33)
     assert sm.typical() == pytest.approx(0.22)   # действует сразу
-    assert bm.top() == pytest.approx(0.33)
-    assert bm.above(0.25) and not bm.above(0.4)
-    assert M.export_learned(sm, bm) == {'size': 0.22, 'band_top': 0.33}
+    assert M.export_learned(sm) == {'size': 0.22}
+
+
+def test_point_in_polygon():
+    sq = [(0, 50), (100, 50), (100, 100), (0, 100)]
+    assert M.point_in_polygon(50, 75, sq) and not M.point_in_polygon(50, 30, sq)
 
 
 def test_process_video_seeds_and_reports_learned(splitter_mod, monkeypatch):
@@ -537,9 +567,9 @@ def test_process_video_seeds_and_reports_learned(splitter_mod, monkeypatch):
     class Det:
         attempt_number = 1
 
-        def __init__(self, *a, size_model=None, band_model=None, **k):
+        def __init__(self, *a, size_model=None, entry_zone=None, **k):
             seen['size'] = size_model.typical()
-            seen['band'] = band_model.top()
+            seen['zone'] = entry_zone
 
         def process_sample(self, *_a):
             return None
@@ -558,9 +588,10 @@ def test_process_video_seeds_and_reports_learned(splitter_mod, monkeypatch):
     out = {}
     splitter_mod.process_video(['/v/a.MTS'], None, lambda a: True, 1, model=object(),
                                scan_mode=True, log_fn=lambda *a: None,
-                               learned={'size': 0.2, 'band_top': 0.3}, learned_out=out)
-    assert seen == {'size': pytest.approx(0.2), 'band': pytest.approx(0.3)}
-    assert out == {'size': 0.2, 'band_top': 0.3}
+                               learned={'size': 0.2}, learned_out=out,
+                               entry_zone=[[0, 50], [100, 50], [100, 100]])
+    assert seen == {'size': pytest.approx(0.2), 'zone': [[0, 50], [100, 50], [100, 100]]}
+    assert out == {'size': 0.2}
 
 
 def test_learned_saved_with_roi_and_reset_on_roi_change(tmp_path):

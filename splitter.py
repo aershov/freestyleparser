@@ -543,14 +543,15 @@ class _Detector:
     def __init__(self, model, roi, video_file, analysis_rate, real_duration,
                  params, min_strength, attempt_number, callback, scan_mode=False,
                  range_start=None, range_end=None, size_model=None,
-                 band_model=None):
+                 entry_zone=None):
         self.model = model
         # фильтр слишком мелких/крупных (multi_athlete.SizeModel, общий на
         # весь прогон); None - выключен
         self.size_model = size_model
-        # полоса попыток по высоте (multi_athlete.BandModel): выше неё -
-        # ждущие в улове, попытку не открывают; None - выключено
-        self.band_model = band_model
+        # зона входа - многоугольник в процентах полного кадра (сама бочка):
+        # попытку открывает только атлет, чья лодка в ней побывала; None -
+        # зона = вся ROI
+        self.entry_zone = [tuple(map(float, p)) for p in entry_zone] if entry_zone else None
         self.roi = roi
         self.video_file = video_file
         self.rate = analysis_rate  # сэмплов в секунду реального времени
@@ -583,6 +584,13 @@ class _Detector:
         self.last_person_bbox = None  # для fallback bbox когда person пропадает в брызгах
         self.fallback_frame = None
 
+        # начало попытки - первое появление: сэмпл подхода перед входом в
+        # зону (или сам вход); конец с зоной - последний сэмпл в зоне
+        self.prev_seen_t = None
+        self.entry_t = None
+        self.approach_t = None
+        self.last_zone_t = None
+
         self.detection_window = deque(maxlen=self.window_size)
         self.bbox_history = deque(maxlen=self.window_size)  # [(x1,y1,x2,y2,conf), ...]
 
@@ -603,6 +611,23 @@ class _Detector:
             ys = [float(p[1]) for p in roi]
             return (sum(xs) / len(xs) / 100.0, sum(ys) / len(ys) / 100.0)
         return (0.5, 0.5)
+
+    def _to_full_pct(self, x, y, fw, fh):
+        """Точка сэмпла (пиксели) -> проценты полного кадра. Прямоугольный
+        ROI: сэмпл обрезан по ROI; полигон/без ROI - сэмпл = полный кадр."""
+        fx, fy = 100.0 * x / fw, 100.0 * y / fh
+        roi = self.roi
+        if roi and len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi):
+            left, top, right, bottom = roi
+            return left + fx * (right - left) / 100.0, top + fy * (bottom - top) / 100.0
+        return fx, fy
+
+    def _unit_in_zone(self, box, fw, fh):
+        """Лодка атлета (низ-центр рамки, пиксели сэмпла) в зоне входа?"""
+        if not self.entry_zone:
+            return True
+        return multi_athlete.point_in_polygon(
+            *self._to_full_pct(*multi_athlete.boat_point(box), fw, fh), self.entry_zone)
 
     def _infer(self, frame):
         """ROI + уменьшение + YOLO. Возвращает (кадр для YOLO, исходный кадр
@@ -645,13 +670,12 @@ class _Detector:
         return small_frame, small_frame_original, results
 
     def _spot_filter(self, results, frame_w, frame_h):
-        """Фильтр «не на споте» для одиночного режима: детекции группируются
-        в атлетов (multi_athlete.group_units), атлет проверяется по размеру
-        и (пока попытка не открыта) по полосе попыток. Возвращает
-        (id допущенных рамок, {id рамки: рамка её атлета}) или (None, None),
-        если фильтр выключен."""
-        if self.size_model is None and self.band_model is None:
-            return None, None
+        """Одиночный режим: детекции группируются в атлетов
+        (multi_athlete.group_units), атлет проверяется по размеру и зоне
+        входа. Возвращает (id допущенных рамок, id рамок атлетов в зоне,
+        {id рамки: рамка её атлета}); (None, None, None) - нечего проверять."""
+        if self.size_model is None and not self.entry_zone:
+            return None, None, None
         dets = []
         for r in results:
             for box in r.boxes:
@@ -660,19 +684,18 @@ class _Detector:
                     xy = [float(v) for v in box.xyxy[0].cpu().numpy()]
                     dets.append({'box': tuple(xy), 'conf': float(box.conf[0].cpu().numpy()),
                                  'cls': name, 'ref': box})
-        allowed, unit_of = set(), {}
+        allowed, in_zone, unit_of = set(), set(), {}
         for u in multi_athlete.group_units(dets, (frame_w, frame_h)):
             b = u['box']
-            h = (b[3] - b[1]) / frame_h
-            cy = (b[1] + b[3]) / 2.0 / frame_h
-            ok = self.size_model is None or self.size_model.accepts(h)
-            if ok and self.band_model is not None and not self.in_attempt:
-                ok = not self.band_model.above(cy)
+            ok = self.size_model is None or self.size_model.accepts((b[3] - b[1]) / frame_h)
+            zone = self._unit_in_zone(b, frame_w, frame_h)
             for m in u['members']:
                 unit_of[id(m['ref'])] = b
                 if ok:
                     allowed.add(id(m['ref']))
-        return allowed, unit_of
+                    if zone:
+                        in_zone.add(id(m['ref']))
+        return allowed, in_zone, unit_of
 
     def process_sample(self, current_sec, frame):
         """Обрабатывает один сэмпл. Возвращает AttemptInfo (попытка завершена),
@@ -688,7 +711,8 @@ class _Detector:
         # фильтр «не на споте» - по атлетам (человек + его лодка/весло), а не
         # по отдельным рамкам: иначе обрывок лодки у катающегося у камеры
         # отсекается как «мелкий» (00022 ~86 с)
-        allowed, unit_of = self._spot_filter(results, small_frame.shape[1], frame_h)
+        allowed, in_zone, unit_of = self._spot_filter(results, small_frame.shape[1], frame_h)
+        seen_any = zone_any = False
         for r in results:
             for box in r.boxes:
                 conf = float(box.conf[0].cpu().numpy())
@@ -696,8 +720,15 @@ class _Detector:
                 class_name = self.model.names[cls]
                 if allowed is not None and class_name in YOLO_TARGET_CLASSES \
                         and id(box) not in allowed:
-                    continue  # дальний за спотом / у камеры / ждёт в улове
-                if class_name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold:
+                    continue  # совсем дальний за спотом / у камеры
+                target = class_name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold
+                boxed_in_zone = in_zone is None or id(box) in in_zone
+                if target:
+                    seen_any = True
+                    zone_any = zone_any or boxed_in_zone
+                if not self.in_attempt and not boxed_in_zone:
+                    continue  # вне зоны входа попытку не открывает (улово, мимо)
+                if target:
                     person_detected_in_frame = True
                     if conf > best_conf_in_frame:
                         best_conf_in_frame = conf
@@ -774,27 +805,41 @@ class _Detector:
             if self.base_frame is None:
                 self.base_frame = small_frame_original
 
-        if has_detections and self.in_attempt and best_box_in_frame is not None:
-            # учим размер/полосу по атлету, в которого входит лучшая рамка
+        if has_detections and self.in_attempt and best_box_in_frame is not None \
+                and self.size_model is not None \
+                and (in_zone is None or id(best_box_in_frame) in in_zone):
+            # учим размер по атлету (в зоне входа), в которого входит лучшая рамка
             ub = unit_of.get(id(best_box_in_frame)) if unit_of else None
             if ub is None:
                 ub = best_box_in_frame.xyxy[0].cpu().numpy()
-            if self.size_model is not None:
-                self.size_model.add((ub[3] - ub[1]) / frame_h)
-            if self.band_model is not None:
-                self.band_model.add((ub[1] + ub[3]) / 2.0 / frame_h)
+            self.size_model.add((ub[3] - ub[1]) / frame_h)
 
-        if has_detections:
+        # вход в зону и подход к ней: начало попытки - первое появление
+        if zone_any:
+            if self.entry_t is None:
+                self.entry_t = current_sec
+                self.approach_t = self.prev_seen_t if self.prev_seen_t is not None \
+                    else current_sec
+            self.last_zone_t = current_sec
+        else:
+            self.entry_t = None
+        self.prev_seen_t = current_sec if seen_any else None
+        # попытку держит сильная детекция атлета в зоне входа
+        in_zone_now = zone_any or not self.entry_zone
+
+        if has_detections and in_zone_now:
             self.detection_window.append(1)
             self.frames_in_attempt += 1
             self.frames_out_of_attempt = 0
             if not self.in_attempt:
                 # Debounce: требуем стабильных детекций перед стартом попытки
-                if len(self.detection_window) >= self.window_size and all(self.detection_window):
-                    detection_start_time = current_sec
-                    if detection_start_time - (self.end_time or 0) >= self.min_pause:
+                if len(self.detection_window) >= self.window_size and all(self.detection_window) \
+                        and self.entry_t is not None:
+                    if current_sec - (self.end_time or 0) >= self.min_pause:
                         self.in_attempt = True
-                        self.start_time = detection_start_time
+                        # сэмпл подхода перед входом в зону (или вход), но
+                        # не раньше конца прошлой попытки
+                        self.start_time = max(self.approach_t, self.end_time or 0.0)
                         if self.scan_mode:
                             # скан-режим: считаются все зоны, включая потом
                             # отброшенные как дубли области - номер служебный
@@ -813,7 +858,9 @@ class _Detector:
                 self.bbox_history.clear()
                 self.person_conf = 0
                 self.last_person_bbox = None
-                self.end_time = current_sec
+                # с зоной входа - последний сэмпл в зоне, а не момент закрытия
+                self.end_time = self.last_zone_t \
+                    if self.entry_zone and self.last_zone_t is not None else current_sec
                 return self._finalize(self.start_time, self.end_time)
 
         return None
@@ -864,7 +911,7 @@ class _MultiDetector(_Detector):
         self.tracker = multi_athlete.MultiAthleteTracker(
             rate=self.rate, min_pause=self.min_pause,
             min_strength=self.min_strength, window_size=self.window_size,
-            band_model=self.band_model)
+            zone=bool(self.entry_zone))
 
     def _units(self, small_frame, small_frame_original, results):
         fh, fw = small_frame.shape[:2]
@@ -889,6 +936,7 @@ class _MultiDetector(_Detector):
             u['box'] = (x1 / fw, y1 / fh, x2 / fw, y2 / fh)
             u['frame'] = small_frame_original
             u['roi_center'] = self.roi_center_norm
+            u['in_zone'] = self._unit_in_zone((x1, y1, x2, y2), fw, fh)
         if self.size_model is not None:
             units = [u for u in units
                      if self.size_model.accepts(u['box'][3] - u['box'][1])]
@@ -904,12 +952,8 @@ class _MultiDetector(_Detector):
         closed, events = self.tracker.step(current_sec, units)
         if self.size_model is not None:
             for tr in self.tracker.open_tracks():
-                if tr.misses == 0 and tr.heights:
+                if tr.misses == 0 and tr.seen_now and tr.in_zone and tr.heights:
                     self.size_model.add(tr.heights[-1])
-        if self.band_model is not None:
-            for tr in self.tracker.open_tracks():
-                if tr.misses == 0 and tr.cys:
-                    self.band_model.add(tr.cys[-1])
         for kind, tr in events:
             if kind != 'start':
                 continue
@@ -1099,7 +1143,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                   progress_callback=None, should_continue=None, slowmo_factor=1,
                   scan_mode=False, model=None, restrict_range=None,
                   log_fn=None, start_file_index=0, resume_pos=0.0,
-                  learned=None, learned_out=None):
+                  learned=None, learned_out=None, entry_zone=None):
     """Обрабатывает видео и вырезает попытки.
 
     callback(attempt: AttemptInfo) вызывается после обнаружения каждой попытки;
@@ -1112,9 +1156,13 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     точечный seek) и пониженный порог params['scan_threshold'];
     попытки возвращаются как кандидаты (AttemptInfo.is_candidate=True), без точных границ.
     model - предзагруженная модель YOLO (переиспользуется между вызовами).
-    learned - {'size', 'band_top'} из прошлого скана дня (фильтр «не на
-    споте» действует с первого сэмпла); learned_out - dict, куда кладётся
-    выученное этим прогоном (после каждого файла).
+    learned - {'size'} из прошлого скана дня (фильтр размера действует с
+    первого сэмпла); learned_out - dict, куда кладётся выученное этим
+    прогоном (после каждого файла).
+    entry_zone - зона входа: многоугольник [[x, y], ...] в процентах полного
+    кадра внутри ROI (сама бочка/пена). Попытку открывает только атлет,
+    чья лодка побывала в зоне; закрывается, когда его нет в зоне дольше
+    паузы. None - зона = вся ROI.
     restrict_range - (start_real, end_real): анализировать только этот диапазон
     реального времени (для точной стадии ручного режима).
     Скан всегда идёт по ключевым кадрам (I-кадрам) стримингом: ffmpeg
@@ -1139,12 +1187,10 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     split_athletes = bool(params.get('split_athletes', 1.0))
     # фильтр слишком мелких/крупных: одна модель размера на весь прогон
     size_model = multi_athlete.SizeModel() if params.get('size_filter', 1.0) else None
-    band_model = multi_athlete.BandModel() if params.get('size_filter', 1.0) else None
-    # learned - выученное прошлым сканом этого дня (размер, полоса) как
-    # стартовое значение; learned_out - сюда кладётся выученное этим
+    # learned - выученный прошлым сканом этого дня размер как стартовое
+    # значение; learned_out - сюда кладётся выученное этим
     if learned and size_model is not None:
         size_model.seed(learned.get('size'))
-        band_model.seed(learned.get('band_top'))
     if model is None:
         _log(i18n.tr("Загрузка нейросети YOLO (при первом запуске - до ~20с)..."))
         model = load_yolo_model()
@@ -1265,7 +1311,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                  scan_mode=scan_mode,
                                  range_start=file_range_start, range_end=range_end,
                                  size_model=size_model,
-                                 band_model=band_model)
+                                 entry_zone=entry_zone)
 
         file_t0 = time.time()
         last_hb = file_t0
@@ -1290,7 +1336,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                          range_start=file_range_start,
                                          range_end=range_end,
                                          size_model=size_model,
-                                 band_model=band_model)
+                                 entry_zone=entry_zone)
                 sample_index += 1
                 if progress_callback is not None:
                     if stream is not None:
@@ -1335,12 +1381,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                  h=size_model.typical(), n=size_model.total,
                                  lo=size_model.typical() * multi_athlete.SIZE_MIN_REL,
                                  hi=size_model.typical() * multi_athlete.SIZE_MAX_REL))
-                if band_model is not None and band_model.top() is not None:
-                    _log(i18n.tr("  Полоса попыток: центр атлета ниже {y:.2f} высоты кадра "
-                                 "(выше - улово/задняя кромка, {n} наблюдений)",
-                                 y=band_model.top(), n=band_model.total))
                 if learned_out is not None:
-                    learned_out.update(multi_athlete.export_learned(size_model, band_model))
+                    learned_out.update(multi_athlete.export_learned(size_model))
             cap.release()
         if result is False:
             _kf_prefetch_cleanup()

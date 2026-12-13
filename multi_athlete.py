@@ -70,14 +70,16 @@ SIZE_WINDOW = 3
 
 
 # --- фильтр слишком мелких/крупных (параметр size_filter, оба режима) ---
-# Типичный размер атлета - медиана высот рамок внутри открытых попыток по
-# последним SIZE_HISTORY наблюдениям (общая на весь прогон дня: камера та
-# же). Пока наблюдений меньше SIZE_MIN_OBS, фильтр не действует. Рамка ниже
-# SIZE_MIN_REL или выше SIZE_MAX_REL от типичной отбрасывается до трекинга:
-# дальние за спотом (попали в ROI из-за ракурса) и проходящие у камеры.
+# Страховка: типичный размер атлета - медиана высот рамок атлетов в
+# открытых попытках и в зоне входа по последним SIZE_HISTORY наблюдениям
+# (общая на весь прогон дня: камера та же). Пока наблюдений меньше
+# SIZE_MIN_OBS, фильтр не действует. Атлет меньше SIZE_MIN_REL или больше
+# SIZE_MAX_REL от типичного отбрасывается до трекинга: совсем дальние за
+# спотом (попали в ROI из-за ракурса) и проходящие у камеры. Границы
+# широкие: кто на споте, решает зона входа, а не размер.
 SIZE_MIN_OBS = 15
 SIZE_HISTORY = 200
-SIZE_MIN_REL = 0.5
+SIZE_MIN_REL = 0.33
 SIZE_MAX_REL = 3.0
 
 
@@ -110,54 +112,39 @@ class SizeModel:
         return typ is None or SIZE_MIN_REL * typ <= h <= SIZE_MAX_REL * typ
 
 
-# --- полоса попыток по высоте ROI (тот же параметр size_filter) ---
-# Из-за перспективы ждущие в улове (у задней кромки) почти того же размера,
-# что и катающиеся, но выше в кадре. Полоса учится по центрам атлетов в
-# открытых попытках (одна на весь прогон дня): верх полосы = квантиль
-# BAND_Q центров по y минус BAND_MARGIN. Пока наблюдений меньше
-# BAND_MIN_OBS, полоса не действует. Атлет выше полосы попытку не
-# открывает (в обоих режимах) и не продолжает чужую (см. JUMP_GATE).
-BAND_MIN_OBS = 15
-BAND_HISTORY = 300
-BAND_Q = 0.1
-BAND_MARGIN = 0.05
+# --- зона входа (необязательный многоугольник внутри ROI: сама бочка/пена) ---
+# Попытку открывает только атлет, чья лодка (низ-центр рамки атлета) побывала
+# в зоне входа; дальше он ведётся по всей ROI (петли, вылеты). Ждущие в
+# улове и проплывающие мимо зону не задевают. Без зоны - вся ROI.
+# Трек открытой попытки не продолжает юнит вне зоны, который во столько раз
+# меньше трека (ждущий в улове подхватывает трек смытого атлета).
+TAKEOVER_REL_SIZE = 0.5
 
 
-class BandModel:
-    """Верхняя граница полосы, где идут попытки (центр по y, доля кадра)."""
-
-    def __init__(self):
-        self.obs = deque(maxlen=BAND_HISTORY)
-        self.total = 0
-
-    def add(self, cy):
-        self.obs.append(float(cy))
-        self.total += 1
-
-    def top(self):
-        if len(self.obs) < BAND_MIN_OBS:
-            return None
-        return float(np.quantile(self.obs, BAND_Q)) - BAND_MARGIN
-
-    def seed(self, top):
-        """Стартовое значение верха полосы из прошлого скана."""
-        if top is not None:
-            for _ in range(BAND_MIN_OBS):
-                self.obs.append(float(top) + BAND_MARGIN)
-
-    def above(self, cy):
-        """Выше полосы попыток (у задней кромки, в улове)?"""
-        top = self.top()
-        return top is not None and cy < top
+def point_in_polygon(x, y, poly):
+    """Точка внутри многоугольника (луч вправо, чётность пересечений)."""
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            xc = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if x < xc:
+                inside = not inside
+    return inside
 
 
-def export_learned(size_model, band_model):
+def boat_point(box):
+    """Точка лодки атлета - низ-центр рамки юнита."""
+    return (box[0] + box[2]) / 2.0, box[3]
+
+
+def export_learned(size_model):
     """Выученное за скан -> dict для processing.yaml ({} - нечего хранить)."""
     out = {}
     if size_model is not None and size_model.typical() is not None:
         out['size'] = round(size_model.typical(), 4)
-    if band_model is not None and band_model.top() is not None:
-        out['band_top'] = round(band_model.top(), 4)
     return out
 
 
@@ -300,6 +287,18 @@ class Track:
         self.in_attempt = False
         self.start_time = None
         self.misses = 0           # подряд сэмплов без (сильной) детекции
+        # подряд сэмплов попытки без сильной детекции в зоне входа (вне
+        # зоны или не видно) - по нему попытка закрывается
+        self.away = 0
+        self.seen_now = False     # юнит сопоставлен в этом сэмпле
+        self.in_zone = False      # лодка в зоне входа (последнее наблюдение)
+        self.prev_seen_t = None   # прошлый сэмпл, если трек в нём был виден
+        self.last_seen_t = None
+        # первый сэмпл текущего непрерывного пребывания в зоне; начало
+        # попытки - сэмпл подхода перед ним (если трек был виден) или он сам
+        self.entry_t = None
+        self.approach_t = None
+        self.last_zone_t = None   # последний сэмпл в зоне - конец попытки
         self.last_box = None      # нормированная рамка последнего юнита
         self.color = None
         self.color_obs = 0
@@ -360,9 +359,11 @@ class MultiAthleteTracker:
     pixel_box/person_box_px/frame; возвращает (закрытые треки, события).
     Закрытый трек: start_time, end_time и поля превью."""
 
-    def __init__(self, rate, min_pause, min_strength, window_size, band_model=None):
+    def __init__(self, rate, min_pause, min_strength, window_size, zone=False):
         self.rate = rate
-        self.band_model = band_model  # BandModel или None (фильтр выключен)
+        # задана ли зона входа (юниты несут in_zone); без неё зона = вся
+        # ROI, конец попытки - момент закрытия (как раньше)
+        self.zone = zone
         self.min_pause = min_pause
         self.min_strength = min_strength
         self.window_size = window_size
@@ -382,14 +383,13 @@ class MultiAthleteTracker:
         d = color_distance(track.color, unit['color'])
         return d <= COLOR_SPLIT, d
 
-    def _jumps_into_eddy(self, tr, unit):
-        """Юнит выше полосы попыток (в улове), а трек был в полосе - это не
-        продолжение того же атлета, а ждущий в улове."""
-        bm = self.band_model
-        if bm is None or bm.top() is None:
+    def _takeover(self, tr, unit):
+        """Юнит вне зоны входа вдвое меньше трека открытой попытки - это не
+        тот же атлет (смытого подхватил ждущий в улове), а другой."""
+        if not self.zone or not tr.in_attempt or unit.get('in_zone', True):
             return False
-        ucy = (unit['box'][1] + unit['box'][3]) / 2.0
-        return bm.above(ucy) and not bm.above(tr.center[1])
+        h = unit['box'][3] - unit['box'][1]
+        return h <= TAKEOVER_REL_SIZE * tr.med_height()
 
     def _match(self, units):
         """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track};
@@ -411,7 +411,7 @@ class MultiAthleteTracker:
                     if not ok:
                         continue
                     pd = _center_dist(u['box'], tr.last_box, None)
-                    if pd > JUMP_GATE or self._jumps_into_eddy(tr, u):
+                    if pd > JUMP_GATE or self._takeover(tr, u):
                         continue
                     pairs.append((pd + 0.5 * cd, ti, ui))
             pairs.sort()
@@ -469,9 +469,16 @@ class MultiAthleteTracker:
             if tr.id not in seen:
                 tr.det_window.append(0)
                 tr.misses += 1
-            if tr.in_attempt and tr.misses >= self.pause_samples:
+                tr.seen_now = False
+                tr.in_zone = False
+                tr.prev_seen_t = None
+                tr.entry_t = None
+            strong_in_zone = tr.seen_now and tr.misses == 0 and tr.in_zone
+            tr.away = 0 if strong_in_zone else tr.away + 1
+            if tr.in_attempt and tr.away >= self.pause_samples:
                 tr.in_attempt = False
-                tr.end_time = t
+                # с зоной - последний сэмпл в зоне (а не момент закрытия)
+                tr.end_time = tr.last_zone_t if self.zone and tr.last_zone_t else t
                 self.tracks.remove(tr)
                 self.last_closed = (t, tr.color if tr.color_known() else None)
                 closed.append(tr)
@@ -480,13 +487,26 @@ class MultiAthleteTracker:
                 self.tracks.remove(tr)  # так и не стал попыткой
             elif not tr.in_attempt and tr.id in seen and self._can_start(tr, t):
                 tr.in_attempt = True
-                tr.start_time = t
+                tr.away = 0
+                # начало - сэмпл подхода перед входом в зону (или вход)
+                tr.start_time = tr.approach_t if tr.approach_t is not None else t
                 events.append(('start', tr))
         return closed, events
 
     def _observe(self, tr, t, u, crowd):
         box = u['box']
         tr.last_box = box
+        tr.seen_now = True
+        tr.in_zone = bool(u.get('in_zone', True))
+        if tr.in_zone:
+            if tr.entry_t is None:
+                tr.entry_t = t
+                tr.approach_t = tr.prev_seen_t if tr.prev_seen_t is not None else t
+            tr.last_zone_t = t
+        else:
+            tr.entry_t = None
+        tr.prev_seen_t = t
+        tr.last_seen_t = t
         tr.bbox_history.append((box[0], box[1], box[2], box[3], u['conf']))
         tr.heights.append(box[3] - box[1])
         tr.cys.append((box[1] + box[3]) / 2.0)
@@ -529,8 +549,10 @@ class MultiAthleteTracker:
                 same = color_distance(color, tr.color) <= COLOR_SPLIT
             if same and t - end < self.min_pause:
                 return False
-        if self.band_model is not None and self.band_model.above(tr.med_cy()):
-            return False  # ждёт в улове / у задней кромки
+        if tr.entry_t is None:
+            return False  # не в зоне входа: ждёт в улове / проплывает мимо
+        if self.zone:
+            return True   # в зоне входа - на споте, очередь не при чём
         return self._comparable_to_lead(tr)
 
     def _comparable_to_lead(self, tr):

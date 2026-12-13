@@ -82,15 +82,41 @@ the feature bowl on the wave. Two modes:</p>
 during an attempt, including the head, loops and flights out of the foam. The
 athlete is then fully in frame and is detected more reliably.</p>
 <p>The <b>entry zone</b> (optional, green dashed line) is a second outline
-inside the ROI around the hole/foam itself, where riding starts. Press «Entry
-zone», click the points, double-click finishes (Backspace removes a point).
-Only an athlete whose boat (the bottom of the athlete's box) gets into the zone
-opens an attempt — athletes waiting in the eddy or paddling past, even inside
-the ROI, do not. After that the athlete is followed across the whole ROI:
-loops and flights do not break the attempt. It closes when the athlete has
-been out of the zone longer than the pause between attempts; the end is the
-last moment in the zone and the start is the approach to the zone. «Reset zone»
-makes the whole ROI the zone (old behaviour).</p>
+inside the ROI around the hole/foam itself: where the boat is while riding.</p>
+<ul>
+  <li><b>How to draw.</b> Press «Entry zone» and click points around the hole.
+      Close it with a double-click or a click near the first point (Backspace
+      removes the last point). If you forget to close it, a zone of 3+ points
+      is closed automatically when the scan starts. «Reset zone» removes the
+      zone: the whole ROI counts as the zone (old behaviour).</li>
+  <li><b>What to outline.</b> The zone check uses the bottom-centre point of
+      the athlete-with-boat box — roughly the boat, not the head. So include
+      the foam with a margin below it (even down to the edge of the ROI or the
+      frame). Leave the eddy and places where people wait or paddle past out
+      of the zone — let the ROI cover them. The zone does not have to be
+      exact: if a loop carries the boat past its edge, the attempt is not
+      broken.</li>
+</ul>
+<p><b>How an attempt is detected.</b> About once a second YOLO finds people and
+boats; a person with their boat and paddle is one “athlete”. Athletes are
+matched between samples by position and colour.</p>
+<ul>
+  <li><b>Start.</b> The athlete is in the entry zone for 2 samples in a row.
+      The attempt starts at the sample before the entry (the approach), so the
+      first seconds are not lost.</li>
+  <li><b>During the attempt</b> the athlete is followed across the whole ROI:
+      loops, flights out of the foam and flips do not break it. Small pieces
+      next to the athlete (the boat surfacing from spray, an upside-down boat)
+      are not dropped by the size filter.</li>
+  <li><b>End.</b> The athlete has been out of the zone longer than
+      max(«Pause between attempts», 4 s) — not seen at all, or outside the
+      zone and moving. If they stand still outside the zone (2 samples in a
+      row) — they settled in the eddy, and the attempt closes after the pause.
+      The end is the last sample where the athlete was in the zone.</li>
+  <li><b>Others at the spot.</b> Athletes waiting in the eddy or paddling past
+      do not open an attempt; a small athlete outside the zone does not take
+      over the rider's attempt.</li>
+</ul>
 
 <h2 id="params">Processing settings</h2>
 <p>All parameters are stored in the day config (processing.yaml) and restored
@@ -100,7 +126,11 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
   <tr><th>Parameter</th><th>Default</th><th>What it does</th></tr>
   <tr><td>Pause between attempts</td><td>2 s</td><td>Minimum pause after which
       two entries into the ROI count as <b>different</b> attempts. Lower —
-      attempts split; higher — neighboring entries merge into one.</td></tr>
+      attempts split; higher — neighboring entries merge into one. The same
+      pause closes the attempt of an athlete standing still outside the entry
+      zone (settled in the eddy); if the athlete is not seen or is outside the
+      zone and moving (loop, flip), the attempt is held for max(pause,
+      4 s).</td></tr>
   <tr><td>Min. attempt duration</td><td>2 s</td><td>Shorter attempts are
       discarded. Lower — more junk entries; higher — risk of losing short
       tricks.</td></tr>
@@ -124,7 +154,8 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
       while the first is riding; joins and leaves while the first stays; takes
       over from the first without a pause (told apart by boat, helmet and vest
       colour). Attempts may overlap in time. Off — one shared attempt while
-      anyone is on the spot (old behaviour).</td></tr>
+      anyone is on the spot (old behaviour); the <a href="#roi">entry zone</a>
+      works in both modes.</td></tr>
   <tr><td>Ignore too small and too large</td><td>on</td><td>A safeguard:
       the scan learns the typical size of an athlete in the entry zone and
       skips anyone three times smaller (far behind the spot) or three times

@@ -658,3 +658,17 @@ def test_big_rider_near_camera_jumps_further_than_gate():
     first = tr.tracks[0]
     tr.step(4.0, [_unit(4, 0.2, y=0.45, hh=0.25)])
     assert len(tr.tracks) == 1 and tr.tracks[0] is first
+
+
+def test_jump_after_missed_sample_continues_track():
+    """Луп в брызгах (00011 ~613 с): сэмпл атлета не видно, потом он в 0.42
+    от прежнего места - тот же трек, попытка не рвётся."""
+    def tl(t):
+        if 5 <= t < 20:
+            return [(0.5, RIDER['y'], True)]
+        if t == 20:
+            return []
+        if 21 <= t < 30:
+            return [(0.5 - 0.42, RIDER['y'], True)]
+        return []
+    assert len(run_zone(tl, 40)) == 1

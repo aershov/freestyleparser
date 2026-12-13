@@ -397,3 +397,15 @@ def test_size_filter_does_not_block_before_learning(splitter_mod, split):
     есть."""
     got = _scan(splitter_mod, _scene([(2, 20, 250, 8)]), split, size_filter=True)
     assert len(got) == 1
+
+
+def test_nested_person_boxes_are_one_athlete():
+    """YOLO даёт на катающемся две вложенные рамки person (целиком и по
+    пояс) - один атлет; двое рядом - по-прежнему двое."""
+    nested = [{'box': (0.30, 0.30, 0.50, 0.80), 'conf': 0.7, 'cls': 'person'},
+              {'box': (0.32, 0.30, 0.46, 0.58), 'conf': 0.6, 'cls': 'person'}]
+    units = M.group_units(nested)
+    assert len(units) == 1 and len(units[0]['members']) == 2
+    side = [{'box': (0.30, 0.30, 0.40, 0.60), 'conf': 0.7, 'cls': 'person'},
+            {'box': (0.38, 0.30, 0.48, 0.60), 'conf': 0.6, 'cls': 'person'}]
+    assert len(M.group_units(side)) == 2

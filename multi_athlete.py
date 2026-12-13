@@ -46,6 +46,10 @@ BOAT_ATTACH = 0.2
 # ближайшему человеку, если центры ближе этой доли кадра; юнит из одной
 # лодки рядом с живым треком (на том же расстоянии) - часть этого трека
 BOAT_NEAR = 0.2
+# две рамки person, где меньшая лежит внутри большей на эту долю своей
+# площади, - один атлет (YOLO часто даёт на катающемся вложенные рамки:
+# целиком и по пояс)
+PERSON_NEST = 0.6
 # штраф превью за сэмпл, где в кадре есть другие атлеты
 THUMB_CROWD_PENALTY = 1.0
 
@@ -161,15 +165,26 @@ def group_units(dets, size=None):
 
     dets: [{'box': (x1,y1,x2,y2), 'conf': float, 'cls': 'person'|'boat'|...}].
     size: (ширина, высота) кадра для BOAT_NEAR; None - рамки нормированы.
-    Каждый человек - свой юнит (двое рядом не сливаются); лодка
+    Каждый человек - свой юнит (двое рядом не сливаются), кроме вложенных
+    рамок (PERSON_NEST) - это один атлет; лодка
     прикрепляется к человеку, которого перекрывает сильнее всего; без
     перекрытия - к ближайшему человеку в пределах BOAT_NEAR (рамка юнита
     при этом не растёт - лодка может быть чужой), иначе становится
-    отдельным юнитом. Юнит: {'box', 'conf', 'person_box'}."""
+    отдельным юнитом. Юнит: {'box', 'conf', 'person_box', 'members' -
+    вошедшие в него детекции}."""
     persons = [d for d in dets if d['cls'] == 'person']
     others = [d for d in dets if d['cls'] != 'person']
-    units = [{'box': list(p['box']), 'conf': p['conf'], 'person_box': p['box']}
-             for p in persons]
+    units = []
+    area = lambda b: (b[2] - b[0]) * (b[3] - b[1])  # noqa: E731
+    for p in sorted(persons, key=lambda d: -area(d['box'])):
+        host = next((u for u in units
+                     if _overlap_frac(p['box'], u['person_box']) >= PERSON_NEST), None)
+        if host is not None:
+            host['conf'] = max(host['conf'], p['conf'])
+            host['members'].append(p)
+            continue
+        units.append({'box': list(p['box']), 'conf': p['conf'], 'person_box': p['box'],
+                      'members': [p]})
     for o in others:
         best, best_f = None, BOAT_ATTACH
         for u in units:
@@ -184,6 +199,7 @@ def group_units(dets, size=None):
             best['box'] = [min(b[0], o['box'][0]), min(b[1], o['box'][1]),
                            max(b[2], o['box'][2]), max(b[3], o['box'][3])]
             best['conf'] = max(best['conf'], o['conf'])
+            best['members'].append(o)
             continue
         near, near_d = None, BOAT_NEAR
         for u in units:
@@ -194,6 +210,7 @@ def group_units(dets, size=None):
                 near, near_d = u, d
         if near is not None:
             near['conf'] = max(near['conf'], o['conf'])
+            near['members'].append(o)
         else:
             # лодка без человека: одна лодка рядом с другой - один юнит
             merged = None
@@ -203,9 +220,10 @@ def group_units(dets, size=None):
                     break
             if merged is None:
                 units.append({'box': list(o['box']), 'conf': o['conf'],
-                              'person_box': None})
+                              'person_box': None, 'members': [o]})
             else:
                 merged['conf'] = max(merged['conf'], o['conf'])
+                merged['members'].append(o)
     return units
 
 

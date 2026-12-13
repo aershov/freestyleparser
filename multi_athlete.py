@@ -42,6 +42,14 @@ COLOR_ALPHA = 0.3
 # подхватывает попытку только что смытого атлета (00011 ~124 с). 0.3, а не
 # 0.25: катающийся у камеры смещается до ~0.28 за сэмпл (00011 ~52 с)
 JUMP_GATE = 0.3
+# крупный атлет у камеры смещается в кадре больше: допустимый прыжок -
+# не меньше его высоты (00011 ~345 с: 0.54 кадра, прыжок 0.35)
+JUMP_REL_SIZE = 1.0
+# атлет (юнит с человеком) не продолжает трек, если высота рамки отличается
+# от медианной высоты трека больше чем во столько раз: крупный катающийся
+# не подхватывает трек мелкого ждущего в улове и наоборот (00011 ~119,
+# ~130, ~238 с)
+SIZE_JUMP = 2.5
 # лодка прикрепляется к человеку, если перекрывает его рамку на эту долю
 BOAT_ATTACH = 0.2
 # лодка/весло (boat/surfboard) без пересечения с человеком прикрепляется к
@@ -391,6 +399,15 @@ class MultiAthleteTracker:
         h = unit['box'][3] - unit['box'][1]
         return h <= TAKEOVER_REL_SIZE * tr.med_height()
 
+    @staticmethod
+    def _size_jump(tr, unit):
+        """Рост атлета изменился скачком - это другой атлет."""
+        th = tr.med_height()
+        uh = unit['box'][3] - unit['box'][1]
+        if not has_person(unit) or th <= 0 or uh <= 0:
+            return False
+        return max(th, uh) / min(th, uh) > SIZE_JUMP
+
     def _match(self, units):
         """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track};
         None - юнит-лодка поглощён соседним атлетом (нового трека нет).
@@ -411,7 +428,8 @@ class MultiAthleteTracker:
                     if not ok:
                         continue
                     pd = _center_dist(u['box'], tr.last_box, None)
-                    if pd > JUMP_GATE or self._takeover(tr, u):
+                    if pd > max(JUMP_GATE, JUMP_REL_SIZE * tr.med_height()) \
+                            or self._takeover(tr, u) or self._size_jump(tr, u):
                         continue
                     pairs.append((pd + 0.5 * cd, ti, ui))
             pairs.sort()

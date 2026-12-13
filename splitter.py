@@ -672,29 +672,31 @@ class _Detector:
     def _spot_filter(self, results, frame_w, frame_h):
         """Одиночный режим: детекции группируются в атлетов
         (multi_athlete.group_units), атлет проверяется по размеру и зоне
-        входа. Возвращает (id допущенных рамок, id рамок атлетов в зоне,
-        {id рамки: рамка её атлета}); (None, None, None) - нечего проверять."""
+        входа. Рамки - ключами (номер результата, номер рамки): ultralytics
+        отдаёт при каждом обходе r.boxes новые объекты, id() не годится.
+        Возвращает (допущенные ключи, ключи рамок атлетов в зоне, {ключ:
+        рамка её атлета}); (None, None, None) - нечего проверять."""
         if self.size_model is None and not self.entry_zone:
             return None, None, None
         dets = []
-        for r in results:
-            for box in r.boxes:
+        for ri, r in enumerate(results):
+            for bi, box in enumerate(r.boxes):
                 name = self.model.names[int(box.cls[0].cpu().numpy())]
                 if name in YOLO_TARGET_CLASSES:
                     xy = [float(v) for v in box.xyxy[0].cpu().numpy()]
                     dets.append({'box': tuple(xy), 'conf': float(box.conf[0].cpu().numpy()),
-                                 'cls': name, 'ref': box})
+                                 'cls': name, 'ref': (ri, bi)})
         allowed, in_zone, unit_of = set(), set(), {}
         for u in multi_athlete.group_units(dets, (frame_w, frame_h)):
             b = u['box']
             ok = self.size_model is None or self.size_model.accepts((b[3] - b[1]) / frame_h)
             zone = self._unit_in_zone(b, frame_w, frame_h)
             for m in u['members']:
-                unit_of[id(m['ref'])] = b
+                unit_of[m['ref']] = b
                 if ok:
-                    allowed.add(id(m['ref']))
+                    allowed.add(m['ref'])
                     if zone:
-                        in_zone.add(id(m['ref']))
+                        in_zone.add(m['ref'])
         return allowed, in_zone, unit_of
 
     def process_sample(self, current_sec, frame):
@@ -713,16 +715,17 @@ class _Detector:
         # отсекается как «мелкий» (00022 ~86 с)
         allowed, in_zone, unit_of = self._spot_filter(results, small_frame.shape[1], frame_h)
         seen_any = zone_any = False
-        for r in results:
-            for box in r.boxes:
+        best_key = None
+        for ri, r in enumerate(results):
+            for bi, box in enumerate(r.boxes):
                 conf = float(box.conf[0].cpu().numpy())
                 cls = int(box.cls[0].cpu().numpy())
                 class_name = self.model.names[cls]
                 if allowed is not None and class_name in YOLO_TARGET_CLASSES \
-                        and id(box) not in allowed:
+                        and (ri, bi) not in allowed:
                     continue  # совсем дальний за спотом / у камеры
                 target = class_name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold
-                boxed_in_zone = in_zone is None or id(box) in in_zone
+                boxed_in_zone = in_zone is None or (ri, bi) in in_zone
                 if target:
                     seen_any = True
                     zone_any = zone_any or boxed_in_zone
@@ -733,6 +736,7 @@ class _Detector:
                     if conf > best_conf_in_frame:
                         best_conf_in_frame = conf
                         best_box_in_frame = box
+                        best_key = (ri, bi)
                 if class_name == 'person' and conf > self.person_conf:
                     best_person_box = box
                     self.person_conf = conf
@@ -807,9 +811,9 @@ class _Detector:
 
         if has_detections and self.in_attempt and best_box_in_frame is not None \
                 and self.size_model is not None \
-                and (in_zone is None or id(best_box_in_frame) in in_zone):
+                and (in_zone is None or best_key in in_zone):
             # учим размер по атлету (в зоне входа), в которого входит лучшая рамка
-            ub = unit_of.get(id(best_box_in_frame)) if unit_of else None
+            ub = unit_of.get(best_key) if unit_of else None
             if ub is None:
                 ub = best_box_in_frame.xyxy[0].cpu().numpy()
             self.size_model.add((ub[3] - ub[1]) / frame_h)

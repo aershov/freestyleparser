@@ -270,8 +270,23 @@ class _FakeYolo:
     def __call__(self, frame, verbose=False):
         boxes = self.schedule[self.i]
         self.i += 1
-        return [type('R', (), {'boxes': [_Box(b[0], b[2] if len(b) > 2 else 0, b[1])
-                                         for b in boxes]})()]
+        return [type('R', (), {'boxes': _Boxes([_Box(b[0], b[2] if len(b) > 2 else 0, b[1])
+                                                for b in boxes])})()]
+
+
+class _Boxes:
+    """Как ultralytics.Boxes: каждый обход отдаёт новые объекты рамок
+    (id() рамки между обходами не совпадает)."""
+
+    def __init__(self, boxes):
+        self._boxes = boxes
+
+    def __iter__(self):
+        import copy
+        return iter([copy.copy(b) for b in self._boxes])
+
+    def __len__(self):
+        return len(self._boxes)
 
 
 @pytest.fixture
@@ -542,8 +557,8 @@ def test_single_mode_size_filter_keeps_fragments_of_accepted_athlete(splitter_mo
     far = _Box((330, 20, 340, 30), 8, 0.5)          # 0.05 - вдали
     res = [type('R', (), {'boxes': [person, paddle, far]})()]
     allowed, _zone, _units = det._spot_filter(res, 400, 200)
-    assert id(person) in allowed and id(paddle) in allowed
-    assert id(far) not in allowed
+    assert (0, 0) in allowed and (0, 1) in allowed   # person, paddle
+    assert (0, 2) not in allowed                     # far
 
 
 def test_learned_seed_and_export():
@@ -619,3 +634,27 @@ def test_learned_saved_with_roi_and_reset_on_roi_change(tmp_path):
     assert app._learned_seed()['size'] == 0.3
     app.roi = [(1.0, 2.0), (3.0, 4.0), (6.0, 1.0)]   # ROI поправили
     assert app._learned_seed() is None
+
+
+def test_big_rider_does_not_continue_small_waiter_track():
+    """00011 ~119 с: катающийся (0.35 кадра) рядом с треком мелкого
+    ждущего (0.08) - не его продолжение, а свой трек."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, zone=True)
+    for t in range(3):
+        tr.step(float(t), [_zunit(t, 0.3, 0.35, False, hh=0.04)])
+    waiter = tr.tracks[0]
+    tr.step(3.0, [_zunit(3, 0.35, 0.45, True, hh=0.17)])
+    assert waiter.med_height() < 0.1 and len(tr.tracks) == 2
+
+
+def test_big_rider_near_camera_jumps_further_than_gate():
+    """У камеры атлет высотой 0.5 кадра смещается на 0.35 за сэмпл - тот же
+    трек (раньше JUMP_GATE 0.3 рвал попытку, 00011 ~345 с)."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    for t in range(4):
+        tr.step(float(t), [_unit(t, 0.5, y=0.6, hh=0.25)])
+    first = tr.tracks[0]
+    tr.step(4.0, [_unit(4, 0.2, y=0.45, hh=0.25)])
+    assert len(tr.tracks) == 1 and tr.tracks[0] is first

@@ -454,3 +454,43 @@ def test_eddy_band_blocks_start_in_both_modes(splitter_mod, split):
     spans = [(2, 30, 100, 40, 170), (36, 50, 250, 40, 60)]
     assert len(_scan(splitter_mod, _scene(spans), split, size_filter=True)) == 1
     assert len(_scan(splitter_mod, _scene(spans), split, size_filter=False)) == 2
+
+
+def test_eddy_athlete_does_not_continue_washed_out_attempt():
+    """00011 ~124 с: A смыло, через сэмпл ждущий в улове B (в стороне и
+    выше полосы) - не продолжение A; A закрывается, B открывает свою
+    попытку, только заехав в бочку."""
+    def tl(t):
+        if 5 <= t < 24:
+            return [(0.3, None, RIDER['y'], RIDER['hh'])]
+        if 25 <= t < 29:
+            return [(0.6, None, 0.15, RIDER['hh'])]
+        if 29 <= t < 50:
+            return [(0.5, None, RIDER['y'], RIDER['hh'])]
+        return []
+    bm = M.BandModel()
+    for _ in range(M.BAND_MIN_OBS):
+        bm.add(RIDER['y'])
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, band_model=bm)
+    out = []
+    for t in range(60):
+        units = [_unit(t, a[0], color=a[1], y=a[2], hh=a[3]) for a in tl(t)]
+        out += tr.step(float(t), units)[0]
+    out += tr.finish(60.0)
+    att = sorted((o.start_time, o.end_time) for o in out)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert ea <= 27 and 29 <= sb <= 31 and eb >= 50
+
+
+def test_far_jump_is_another_athlete():
+    """Единственный юнит прыгнул через полкадра - не тот же атлет (раньше
+    одиночный юнит сопоставлялся с единственным треком на любом расстоянии)."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    tr.step(0.0, [_unit(0, 0.1)])
+    first = tr.tracks[0]
+    tr.step(1.0, [_unit(1, 0.9)])
+    assert first.last_box[0] < 0.3  # старый трек юнит не получил
+    assert any(t is not first and t.last_box[0] > 0.7 for t in tr.tracks)

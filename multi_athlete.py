@@ -36,10 +36,12 @@ COLOR_MIN_OBS = 2
 COLOR_SPLIT = 0.6
 # скорость обновления цвета трека
 COLOR_ALPHA = 0.3
-# макс. смещение центра между соседними сэмплами (доля кадра ROI), дальше -
-# не тот же атлет, если в кадре есть ещё кто-то; одиночный юнит при
-# совместимом цвете сопоставляется с единственным треком на любом расстоянии
-POS_GATE = 0.45
+# макс. прыжок центра атлета между соседними сэмплами (доля кадра), дальше
+# - это другой атлет: старый трек получает пропуск, юнит - новый трек.
+# Без исключений для «одного юнита и одного трека»: иначе ждущий в улове
+# подхватывает попытку только что смытого атлета (00011 ~124 с). 0.3, а не
+# 0.25: катающийся у камеры смещается до ~0.28 за сэмпл (00011 ~52 с)
+JUMP_GATE = 0.3
 # лодка прикрепляется к человеку, если перекрывает его рамку на эту долю
 BOAT_ATTACH = 0.2
 # лодка/весло (boat/surfboard) без пересечения с человеком прикрепляется к
@@ -357,6 +359,15 @@ class MultiAthleteTracker:
         d = color_distance(track.color, unit['color'])
         return d <= COLOR_SPLIT, d
 
+    def _jumps_into_eddy(self, tr, unit):
+        """Юнит выше полосы попыток (в улове), а трек был в полосе - это не
+        продолжение того же атлета, а ждущий в улове."""
+        bm = self.band_model
+        if bm is None or bm.top() is None:
+            return False
+        ucy = (unit['box'][1] + unit['box'][3]) / 2.0
+        return bm.above(ucy) and not bm.above(tr.center[1])
+
     def _match(self, units):
         """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track};
         None - юнит-лодка поглощён соседним атлетом (нового трека нет).
@@ -377,7 +388,7 @@ class MultiAthleteTracker:
                     if not ok:
                         continue
                     pd = _center_dist(u['box'], tr.last_box, None)
-                    if pd > POS_GATE and not (len(live) == 1 and len(units) == 1):
+                    if pd > JUMP_GATE or self._jumps_into_eddy(tr, u):
                         continue
                     pairs.append((pd + 0.5 * cd, ti, ui))
             pairs.sort()

@@ -84,6 +84,7 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self.roi_points = []  # Точки многоугольника в пикселях canvas
         self.roi_mode = "polygon"  # "rectangle" или "polygon"
         self.drawing_polygon = False
+        self.dragging = False  # протягивание прямоугольника ROI
         # зона входа - многоугольник внутри ROI (сама бочка), в процентах
         self.entry_zone = None
         self.zone_points = []  # точки рисуемой зоны в пикселях canvas

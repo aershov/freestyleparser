@@ -80,6 +80,10 @@ def param_number(value):
     return None
 
 
+# клик ближе этого (px канвы) к первой точке замыкает зону входа
+ZONE_CLOSE_PX = 8
+
+
 def normalize_rect(roi):
     """Прямоугольник ROI (x1, y1, x2, y2) в процентах -> (L, T, R, B):
     левый верхний угол первым, как бы его ни тянули мышью (справа налево
@@ -902,6 +906,12 @@ class ProcessingBlocksMixin:
             return
         self.canvas.focus_set()
         if getattr(self, 'drawing_zone', False):
+            # клик рядом с первой точкой замыкает зону (как двойной клик)
+            if len(self.zone_points) >= 3:
+                fx, fy = self.zone_points[0]
+                if abs(event.x - fx) <= ZONE_CLOSE_PX and abs(event.y - fy) <= ZONE_CLOSE_PX:
+                    self._finish_entry_zone()
+                    return
             self.zone_points.append((event.x, event.y))
             self._draw_zone_points(self.zone_points, closed=False)
             return
@@ -994,12 +1004,7 @@ class ProcessingBlocksMixin:
         if getattr(self, '_roi_locked', False):
             return
         if getattr(self, 'drawing_zone', False):
-            if len(self.zone_points) >= 3:
-                self.entry_zone = [list(self._canvas_pt_to_pct(x, y))
-                                   for x, y in self.zone_points]
-                self.drawing_zone = False
-                self._draw_entry_zone()
-                self.log(i18n.tr("Зона входа создана с {n} точками", n=len(self.zone_points)))
+            self._finish_entry_zone()
             return
         if self.roi_mode == "polygon" and self.drawing_polygon and len(self.roi_points) >= 3:
             # Замыкаем многоугольник
@@ -1040,6 +1045,30 @@ class ProcessingBlocksMixin:
         self.canvas.delete("zone_points")
         self.canvas.focus_set()
         self.log(i18n.tr("Зона входа: кликайте точки вокруг бочки, двойной клик - завершить"))
+
+    def _finish_entry_zone(self):
+        """Замыкает рисуемую зону (от 3 точек) и запоминает её в процентах."""
+        if len(self.zone_points) < 3:
+            return False
+        self.entry_zone = [list(self._canvas_pt_to_pct(x, y)) for x, y in self.zone_points]
+        self.drawing_zone = False
+        self._draw_entry_zone()
+        self.log(i18n.tr("Зона входа создана с {n} точками", n=len(self.zone_points)))
+        return True
+
+    def commit_pending_zone(self):
+        """Перед запуском прогона/скана: недорисованная зона (точки
+        накликаны, но не замкнута двойным кликом) не теряется молча - от 3
+        точек замыкается, иначе рисование отменяется и на канве снова
+        сохранённая зона."""
+        if not getattr(self, 'drawing_zone', False):
+            return
+        if not self._finish_entry_zone():
+            self.drawing_zone = False
+            self.zone_points = []
+            self._draw_zone_points([], closed=False)
+            self._draw_entry_zone()
+            self.log(i18n.tr("Зона входа не дорисована (меньше 3 точек) - оставлена прежняя"))
 
     def clear_entry_zone(self):
         """Кнопка «Сбросить зону»: зоной входа становится вся ROI."""

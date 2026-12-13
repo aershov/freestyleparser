@@ -352,6 +352,7 @@ class ProcessingRunMixin:
             return
 
         self._sync_params_from_ui()
+        self.commit_pending_zone()
         # на случай, если папка по умолчанию, надо добавить проверку и делать это только если output_folder не exists
         self.save_processing_config()
         self.on_output_folder_changed()

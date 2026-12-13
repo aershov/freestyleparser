@@ -454,5 +454,6 @@
   "Необязательно: обведите внутри ROI саму бочку/пену\n(зелёный контур). Попытку открывает только атлет,\nчья лодка заехала в эту зону, - ждущие в улове и\nпроплывающие мимо не считаются. Дальше атлет\nведётся по всей ROI (петли, вылеты).\nКликайте точки, двойной клик - завершить,\nBackspace - убрать последнюю точку.": "Optional: outline the hole/foam itself inside the ROI\n(green outline). Only an athlete whose boat gets into\nthis zone opens an attempt - athletes waiting in the eddy\nor paddling past do not count. After that the athlete\nis followed across the whole ROI (loops, flights).\nClick the points, double-click to finish,\nBackspace removes the last point.",
   "Стереть зону входа (зоной станет вся ROI)": "Erase the entry zone (the whole ROI becomes the zone)",
   "Зона входа создана с {n} точками": "Entry zone created with {n} points",
-  "Зона входа: кликайте точки вокруг бочки, двойной клик - завершить": "Entry zone: click points around the hole, double-click to finish"
+  "Зона входа: кликайте точки вокруг бочки, двойной клик - завершить": "Entry zone: click points around the hole, double-click to finish",
+  "Зона входа не дорисована (меньше 3 точек) - оставлена прежняя": "Entry zone not finished (fewer than 3 points) - the previous one is kept"
 }

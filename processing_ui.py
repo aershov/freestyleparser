@@ -236,6 +236,22 @@ class ProcessingBlocksMixin:
                 self._attach_tooltip(widget, hint + i18n.tr("\n\nПо умолчанию: {default}",
                                      default=DEFAULT_PROCESSING_PARAMS.get(key, '?')))
 
+        # --- Отдельная попытка на каждого атлета (под «Дополнительно») ---
+        self.split_athletes_var = tk.BooleanVar(
+            value=bool(self.processing_params.get('split_athletes', 1.0)))
+        self.check_split_athletes = tk.Checkbutton(
+            self.params_grid, text=i18n.tr("Отдельная попытка на каждого атлета"),
+            variable=self.split_athletes_var)
+        self.check_split_athletes.grid(row=3 + (adv_i + 1) // 2, column=0,
+                                       columnspan=4, sticky='w', pady=1)
+        self._advanced_param_widgets.append(self.check_split_athletes)
+        self._attach_tooltip(
+            self.check_split_athletes,
+            i18n.tr("Если на споте несколько атлетов (второй зашёл, пока\n"
+                    "первый катается, или сменил его без паузы), у каждого\n"
+                    "своя попытка; попытки могут пересекаться по времени.\n"
+                    "Выключено - одна общая попытка, пока на споте кто-то есть."))
+
         # --- Слоумо: чекбокс + коэффициент, справа - «Дополнительно» ---
         slowmo_box = tk.Frame(self.params_grid)
         slowmo_box.grid(row=2, column=0, columnspan=2, sticky='w', pady=1)
@@ -629,6 +645,9 @@ class ProcessingBlocksMixin:
             except ValueError:
                 self.log(i18n.tr("Некорректное значение параметра {key}: {value}", key=key, value=var.get()))
                 var.set(str(self.processing_params[key]))
+        if getattr(self, 'split_athletes_var', None) is not None:
+            self.processing_params['split_athletes'] = \
+                1.0 if self.split_athletes_var.get() else 0.0
 
     def _sync_ui_from_params(self):
         """Обновляет UI из processing_params"""
@@ -637,6 +656,9 @@ class ProcessingBlocksMixin:
                 var.set(_scan_step_to_str(self.processing_params[key]))
             else:
                 var.set(str(self.processing_params[key]))
+        if getattr(self, 'split_athletes_var', None) is not None:
+            self.split_athletes_var.set(
+                bool(self.processing_params.get('split_athletes', 1.0)))
 
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""

@@ -74,6 +74,7 @@ def scan(tmp_path, monkeypatch):
     monkeypatch.setattr(sp, '_seek_sample_iter',
                         lambda *a, **k: iter([(0.0, None, 0, 1)]))
     monkeypatch.setattr(sp, '_Detector', Detector)
+    monkeypatch.setattr(sp, '_MultiDetector', Detector)
     ns.run = lambda keep_going: sp.process_video(
         files, None, None, 1, model=object(), scan_mode=True,
         should_continue=lambda: keep_going, log_fn=lambda *a: None)

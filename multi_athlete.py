@@ -1,0 +1,330 @@
+"""Отдельная попытка на каждого атлета, когда на споте их несколько.
+
+Без torch/ultralytics: на вход - уже найденные YOLO рамки сэмпла, на выход -
+готовые попытки (track) с началом и концом. Обвязка с YOLO, ROI и
+сохранением - в splitter._MultiDetector.
+
+Кейсы, ради которых это сделано:
+1. A катается, заходит B, какое-то время вместе, A уходит, B остаётся -
+   попытка A и попытка B (пересекаются по времени).
+2. A катается, B заходит и уходит, A остаётся - попытка A целиком и
+   короткая попытка B внутри неё.
+3. A уходит, B сразу заходит без паузы (в кадре всё время один) -
+   разрыв по смене цвета (лодка/шлем/жилет), иначе это была бы одна попытка.
+
+Атлет («юнит») = рамка человека вместе с перекрывающими её лодками; лодка
+без человека (переворот, атлет под водой) - отдельный юнит. Юниты
+сопоставляются с треками по положению и цвету; каждый трек - своя машина
+состояний, повторяющая логику одиночного детектора (debounce по окну
+детекций, сила сигнала по движению рамки, закрытие после паузы).
+Цвет - только гистограмма оттенка, никаких данных о личности.
+"""
+from collections import deque
+
+import numpy as np
+
+HUE_BINS = 18
+# пиксель «цветной», если насыщенность и яркость выше порогов (вода в
+# брызгах, небо и тени - серые и в цвет не идут)
+COLOR_MIN_S = 80
+COLOR_MIN_V = 60
+# доля цветных пикселей в рамке, с которой цвет юнита считается надёжным
+COLOR_MIN_MASS = 0.08
+# сколько надёжных наблюдений нужно треку, чтобы его цвет учитывался
+COLOR_MIN_OBS = 2
+# расстояние гистограмм (1 - пересечение), выше которого это другой атлет
+COLOR_SPLIT = 0.6
+# скорость обновления цвета трека
+COLOR_ALPHA = 0.3
+# макс. смещение центра между соседними сэмплами (доля кадра ROI), дальше -
+# не тот же атлет, если в кадре есть ещё кто-то; одиночный юнит при
+# совместимом цвете сопоставляется с единственным треком на любом расстоянии
+POS_GATE = 0.45
+# лодка прикрепляется к человеку, если перекрывает его рамку на эту долю
+BOAT_ATTACH = 0.2
+# штраф превью за сэмпл, где в кадре есть другие атлеты
+THUMB_CROWD_PENALTY = 1.0
+
+
+def hue_hist(crop_hsv):
+    """HSV-кроп -> (нормированная гистограмма оттенка, доля цветных
+    пикселей). (None, 0.0) - пустой кроп."""
+    if crop_hsv is None or crop_hsv.size == 0:
+        return None, 0.0
+    h = crop_hsv[..., 0]
+    s = crop_hsv[..., 1]
+    v = crop_hsv[..., 2]
+    sel = (s >= COLOR_MIN_S) & (v >= COLOR_MIN_V)
+    mass = float(sel.mean())
+    if not sel.any():
+        return None, mass
+    # OpenCV: H в 0..179
+    bins = np.bincount((h[sel].astype(np.int32) * HUE_BINS // 180).clip(0, HUE_BINS - 1),
+                       minlength=HUE_BINS).astype(np.float64)
+    return bins / bins.sum(), mass
+
+
+def color_distance(h1, h2):
+    """1 - пересечение гистограмм: 0 - одинаковый цвет, 1 - ничего общего.
+    Соседние корзины оттенка частично засчитываются (освещение сдвигает
+    оттенок на корзину)."""
+    if h1 is None or h2 is None:
+        return None
+    sm1 = 0.5 * h1 + 0.25 * (np.roll(h1, 1) + np.roll(h1, -1))
+    sm2 = 0.5 * h2 + 0.25 * (np.roll(h2, 1) + np.roll(h2, -1))
+    return float(1.0 - np.minimum(sm1, sm2).sum())
+
+
+def _overlap_frac(a, b):
+    """Доля площади a, перекрытая b."""
+    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = max((a[2] - a[0]) * (a[3] - a[1]), 1e-9)
+    return iw * ih / area
+
+
+def iou(a, b):
+    iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = iw * ih
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+def group_units(dets):
+    """Детекции сэмпла -> юниты (атлеты).
+
+    dets: [{'box': (x1,y1,x2,y2), 'conf': float, 'cls': 'person'|'boat'|...}].
+    Каждый человек - свой юнит (двое рядом не сливаются); лодка
+    прикрепляется к человеку, которого перекрывает сильнее всего, иначе
+    становится отдельным юнитом. Юнит: {'box', 'conf', 'person_box'}."""
+    persons = [d for d in dets if d['cls'] == 'person']
+    others = [d for d in dets if d['cls'] != 'person']
+    units = [{'box': list(p['box']), 'conf': p['conf'], 'person_box': p['box']}
+             for p in persons]
+    for o in others:
+        best, best_f = None, BOAT_ATTACH
+        for u in units:
+            if u['person_box'] is None:
+                continue
+            f = max(_overlap_frac(u['person_box'], o['box']),
+                    _overlap_frac(o['box'], u['person_box']))
+            if f >= best_f:
+                best, best_f = u, f
+        if best is not None:
+            b = best['box']
+            best['box'] = [min(b[0], o['box'][0]), min(b[1], o['box'][1]),
+                           max(b[2], o['box'][2]), max(b[3], o['box'][3])]
+            best['conf'] = max(best['conf'], o['conf'])
+        else:
+            # лодка без человека: одна лодка рядом с другой - один юнит
+            merged = None
+            for u in units:
+                if u['person_box'] is None and iou(u['box'], o['box']) > 0.3:
+                    merged = u
+                    break
+            if merged is None:
+                units.append({'box': list(o['box']), 'conf': o['conf'],
+                              'person_box': None})
+            else:
+                merged['conf'] = max(merged['conf'], o['conf'])
+    return units
+
+
+class Track:
+    """Один атлет на споте и его попытка."""
+
+    _next_id = 1
+
+    def __init__(self, window_size):
+        self.id = Track._next_id
+        Track._next_id += 1
+        self.det_window = deque(maxlen=window_size)
+        self.bbox_history = deque(maxlen=window_size)
+        self.in_attempt = False
+        self.start_time = None
+        self.misses = 0           # подряд сэмплов без (сильной) детекции
+        self.last_box = None      # нормированная рамка последнего юнита
+        self.color = None
+        self.color_obs = 0
+        # превью и данные для AttemptInfo
+        self.thumb_score = None
+        self.thumb_t = None
+        self.thumb_frame = None
+        self.person_bbox = None   # в пикселях сэмпла
+        self.person_frame = None
+        self.best_frame = None
+
+    @property
+    def center(self):
+        b = self.last_box
+        return ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)
+
+    def color_known(self):
+        return self.color is not None and self.color_obs >= COLOR_MIN_OBS
+
+    def update_color(self, hist, mass):
+        if hist is None or mass < COLOR_MIN_MASS:
+            return
+        if self.color is None:
+            self.color = hist.copy()
+        else:
+            self.color = (1 - COLOR_ALPHA) * self.color + COLOR_ALPHA * hist
+        self.color_obs += 1
+
+    def strength(self):
+        """Сила сигнала по движению рамки и дрейфу уверенности - как в
+        одиночном детекторе (splitter._Detector)."""
+        if len(self.bbox_history) < 2:
+            return 0.0
+        ious, drifts = [], []
+        for i in range(1, len(self.bbox_history)):
+            prev, curr = self.bbox_history[i - 1], self.bbox_history[i]
+            ious.append(iou(prev[0:4], curr[0:4]))
+            drifts.append(abs(curr[4] - prev[4]))
+        avg_iou = sum(ious) / len(ious)
+        avg_drift = sum(drifts) / len(drifts)
+        return (1.0 - avg_iou) * 0.7 + min(avg_drift * 10, 1.0) * 0.3
+
+
+class MultiAthleteTracker:
+    """Треки атлетов над потоком сэмплов.
+
+    step(t, units) принимает юниты сэмпла с полями box (нормированная рамка
+    0..1), conf, color (гистограмма или None), mass и необязательными
+    pixel_box/person_box_px/frame; возвращает (закрытые треки, события).
+    Закрытый трек: start_time, end_time и поля превью."""
+
+    def __init__(self, rate, min_pause, min_strength, window_size):
+        self.rate = rate
+        self.min_pause = min_pause
+        self.min_strength = min_strength
+        self.window_size = window_size
+        self.pause_samples = max(1, min_pause * rate)
+        self.tracks = []
+        # последняя закрытая попытка: новый старт того же (по цвету) атлета
+        # раньше min_pause после неё не допускается - как в одиночном режиме
+        self.last_closed = None   # (end_time, color или None)
+
+    # --- сопоставление ---
+
+    def _compatible(self, track, unit):
+        if not track.color_known() or unit.get('color') is None \
+                or unit.get('mass', 0.0) < COLOR_MIN_MASS:
+            return True, 0.0
+        d = color_distance(track.color, unit['color'])
+        return d <= COLOR_SPLIT, d
+
+    def _match(self, units):
+        """Жадное сопоставление юнитов с живыми треками -> {unit_idx: track}."""
+        live = [tr for tr in self.tracks if tr.last_box is not None]
+        pairs = []
+        for ti, tr in enumerate(live):
+            for ui, u in enumerate(units):
+                ok, cd = self._compatible(tr, u)
+                if not ok:
+                    continue
+                c = ((u['box'][0] + u['box'][2]) / 2.0, (u['box'][1] + u['box'][3]) / 2.0)
+                pd = ((c[0] - tr.center[0]) ** 2 + (c[1] - tr.center[1]) ** 2) ** 0.5
+                if pd > POS_GATE and not (len(live) == 1 and len(units) == 1):
+                    continue
+                pairs.append((pd + 0.5 * cd, ti, ui))
+        pairs.sort()
+        used_t, used_u, out = set(), set(), {}
+        for _cost, ti, ui in pairs:
+            if ti in used_t or ui in used_u:
+                continue
+            used_t.add(ti)
+            used_u.add(ui)
+            out[ui] = live[ti]
+        return out
+
+    # --- шаг ---
+
+    def step(self, t, units):
+        matched = self._match(units)
+        crowd = len(units) > 1
+        seen = set()
+        for ui, u in enumerate(units):
+            tr = matched.get(ui)
+            if tr is None:
+                tr = Track(self.window_size)
+                self.tracks.append(tr)
+            seen.add(tr.id)
+            self._observe(tr, t, u, crowd)
+        closed, events = [], []
+        for tr in list(self.tracks):
+            if tr.id not in seen:
+                tr.det_window.append(0)
+                tr.misses += 1
+            if tr.in_attempt and tr.misses >= self.pause_samples:
+                tr.in_attempt = False
+                tr.end_time = t
+                self.tracks.remove(tr)
+                self.last_closed = (t, tr.color if tr.color_known() else None)
+                closed.append(tr)
+                events.append(('end', tr))
+            elif not tr.in_attempt and tr.misses >= self.pause_samples:
+                self.tracks.remove(tr)  # так и не стал попыткой
+            elif not tr.in_attempt and tr.id in seen and self._can_start(tr, t):
+                tr.in_attempt = True
+                tr.start_time = t
+                events.append(('start', tr))
+        return closed, events
+
+    def _observe(self, tr, t, u, crowd):
+        box = u['box']
+        tr.last_box = box
+        tr.bbox_history.append((box[0], box[1], box[2], box[3], u['conf']))
+        tr.update_color(u.get('color'), u.get('mass', 0.0))
+        thr = self.min_strength * 0.3 if tr.in_attempt else self.min_strength
+        strong = tr.strength() >= thr
+        tr.det_window.append(1 if strong else 0)
+        tr.misses = 0 if strong else tr.misses + 1
+        if u.get('person_box_px') is not None:
+            tr.person_bbox = u['person_box_px']
+        elif tr.person_bbox is None and u.get('pixel_box') is not None:
+            tr.person_bbox = u['pixel_box']
+        frame = u.get('frame')
+        if frame is not None and u.get('pixel_box') is not None:
+            x1, y1, x2, y2 = map(int, u['pixel_box'])
+            tr.person_frame = frame[y1:y2, x1:x2]
+            if tr.best_frame is None:
+                tr.best_frame = frame
+        # превью: атлет ближе всего к центру ROI, по возможности один в кадре
+        cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
+        rc = u.get('roi_center', (0.5, 0.5))
+        score = ((cx - rc[0]) ** 2 + (cy - rc[1]) ** 2) ** 0.5
+        if crowd:
+            score += THUMB_CROWD_PENALTY
+        if tr.thumb_score is None or score < tr.thumb_score:
+            tr.thumb_score = score
+            tr.thumb_t = t
+            if frame is not None:
+                tr.thumb_frame = frame
+                tr.best_frame = frame
+
+    def _can_start(self, tr, t):
+        if len(tr.det_window) < self.window_size or not all(tr.det_window):
+            return False
+        if self.last_closed is not None:
+            end, color = self.last_closed
+            same = True
+            if color is not None and tr.color_known():
+                same = color_distance(color, tr.color) <= COLOR_SPLIT
+            if same and t - end < self.min_pause:
+                return False
+        return True
+
+    def open_tracks(self):
+        return [tr for tr in self.tracks if tr.in_attempt]
+
+    def finish(self, end_time):
+        """Закрывает все открытые попытки на конце файла/диапазона."""
+        out = []
+        for tr in self.open_tracks():
+            tr.in_attempt = False
+            tr.end_time = end_time
+            out.append(tr)
+        self.tracks = []
+        return out

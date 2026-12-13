@@ -106,6 +106,12 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
   <tr><td>Scan threshold</td><td>0.25</td><td>YOLO detection threshold during
       scanning (0–1) — deliberately below the normal analysis threshold so
       entries at the ROI border are not missed.</td></tr>
+  <tr><td>Separate attempt for each athlete</td><td>on</td><td>When several
+      athletes share the spot, each gets their own attempt: a second one joins
+      while the first is riding; joins and leaves while the first stays; takes
+      over from the first without a pause (told apart by boat, helmet and vest
+      colour). Attempts may overlap in time. Off — one shared attempt while
+      anyone is on the spot (old behaviour).</td></tr>
   <tr><td>OSNet samples/s per attempt</td><td>3</td><td>How many vest
       embeddings per real second are taken inside an attempt for attribution.
       More — better recognition, slower processing. 1–2 is enough in good

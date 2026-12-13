@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 from collections import deque
+
+import multi_athlete
 from ultralytics import YOLO
 
 # Конфигурация YOLO
@@ -595,9 +597,9 @@ class _Detector:
             return (sum(xs) / len(xs) / 100.0, sum(ys) / len(ys) / 100.0)
         return (0.5, 0.5)
 
-    def process_sample(self, current_sec, frame):
-        """Обрабатывает один сэмпл. Возвращает AttemptInfo (попытка завершена),
-        False (остановка по запросу callback) или None."""
+    def _infer(self, frame):
+        """ROI + уменьшение + YOLO. Возвращает (кадр для YOLO, исходный кадр
+        того же размера для превью, результаты YOLO)."""
         original_frame = frame.copy()
 
         # Установка области интереса
@@ -633,6 +635,12 @@ class _Detector:
 
         results = self.model(small_frame, verbose=False)
         self.last_results = results  # для профайлера атлетов (без 2го инференса)
+        return small_frame, small_frame_original, results
+
+    def process_sample(self, current_sec, frame):
+        """Обрабатывает один сэмпл. Возвращает AttemptInfo (попытка завершена),
+        False (остановка по запросу callback) или None."""
+        _small_frame, small_frame_original, results = self._infer(frame)
 
         # Проверка наличия объектов в ТЕКУЩЕМ кадре
         person_detected_in_frame = False
@@ -790,6 +798,122 @@ class _Detector:
             return self._finalize(self.start_time, end_time)
         return None
 
+class _MultiDetector(_Detector):
+    """Детектор «отдельная попытка на каждого атлета» (multi_athlete.py):
+    вместо одного флага «кто-то в области» ведёт трек на каждого атлета.
+    Попытки разных атлетов могут пересекаться по времени. С одним
+    атлетом на споте даёт те же попытки, что и _Detector."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.tracker = multi_athlete.MultiAthleteTracker(
+            rate=self.rate, min_pause=self.min_pause,
+            min_strength=self.min_strength, window_size=self.window_size)
+
+    def _units(self, small_frame, small_frame_original, results):
+        fh, fw = small_frame.shape[:2]
+        dets = []
+        for r in results:
+            for box in r.boxes:
+                conf = float(box.conf[0].cpu().numpy())
+                name = self.model.names[int(box.cls[0].cpu().numpy())]
+                if name in YOLO_TARGET_CLASSES and conf >= self.conf_threshold:
+                    x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].cpu().numpy()]
+                    dets.append({'box': (x1, y1, x2, y2), 'conf': conf, 'cls': name})
+        units = multi_athlete.group_units(dets)
+        hsv = cv2.cvtColor(small_frame, cv2.COLOR_BGR2HSV) if units else None
+        for u in units:
+            x1, y1, x2, y2 = [int(round(v)) for v in u['box']]
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(fw, x2), min(fh, y2)
+            u['color'], u['mass'] = multi_athlete.hue_hist(hsv[y1:y2, x1:x2])
+            u['pixel_box'] = (x1, y1, x2, y2)
+            pb = u['person_box']
+            u['person_box_px'] = tuple(int(v) for v in pb) if pb is not None else None
+            u['box'] = (x1 / fw, y1 / fh, x2 / fw, y2 / fh)
+            u['frame'] = small_frame_original
+            u['roi_center'] = self.roi_center_norm
+        return units
+
+    def process_sample(self, current_sec, frame):
+        small_frame, small_frame_original, results = self._infer(frame)
+        if not self.tracker.open_tracks():
+            # кадр без атлетов - для base_frame превью (как у _Detector)
+            if self.base_frame is None:
+                self.base_frame = small_frame_original
+        units = self._units(small_frame, small_frame_original, results)
+        closed, events = self.tracker.step(current_sec, units)
+        for kind, tr in events:
+            if kind != 'start':
+                continue
+            n_open = len(self.tracker.open_tracks())
+            if n_open > 1:
+                _log(i18n.tr("  [START] Ещё один атлет на {t:.2f}s "
+                             "(на споте: {n}) - отдельная попытка",
+                             t=tr.start_time, n=n_open))
+            elif self.scan_mode:
+                _log(i18n.tr("  [START] Зона #{n} на {t:.2f}s",
+                             n=self.attempt_number, t=tr.start_time))
+            else:
+                _log(i18n.tr("  [START] Попытка #{n} на {t:.2f}s",
+                             n=self.attempt_number, t=tr.start_time))
+        result = None
+        for tr in closed:
+            r = self._finalize_track(tr, tr.end_time)
+            if r is False:
+                return False
+            if r is not None:
+                result = r
+        return result
+
+    def _finalize_track(self, tr, end_time):
+        end_limit = self.real_duration
+        if self.range_end is not None:
+            end_limit = min(end_limit, self.range_end)
+        # точка продолжения прогона не должна перескочить начало попытки
+        # другого атлета, которая ещё идёт
+        open_starts = [o.start_time for o in self.tracker.open_tracks()
+                       if o is not tr and o.start_time is not None]
+        callback = self.callback
+        if open_starts:
+            resume_pos = min(open_starts)
+
+            def callback(attempt, _cb=self.callback, _pos=resume_pos):
+                attempt.resume_pos = min(attempt.end, _pos)
+                return _cb(attempt)
+        result, self.attempt_number = _finalize_attempt(
+            self.attempt_number, tr.start_time, end_time, end_limit,
+            tr.person_bbox, self.base_frame, tr.best_frame, tr.person_frame,
+            self.fallback_frame, self.video_file, callback, self.params,
+            scan_mode=self.scan_mode,
+            thumb_t=tr.thumb_t, thumb_frame=tr.thumb_frame)
+        if result is not None and not self.tracker.open_tracks():
+            self.base_frame = None
+        return result
+
+    def finish(self):
+        end_time = self.real_duration if self.range_end is None \
+            else min(self.real_duration, self.range_end)
+        result = None
+        for tr in sorted(self.tracker.open_tracks(), key=lambda o: o.start_time):
+            if self.scan_mode:
+                _log(i18n.tr("  [{file}] Финализация зоны #{n} на конце ({t:.1f}s)",
+                             file=os.path.basename(self.video_file),
+                             n=self.attempt_number, t=end_time))
+            else:
+                _log(i18n.tr("  [{file}] Финализация попытки #{n} на конце ({t:.1f}s)",
+                             file=os.path.basename(self.video_file),
+                             n=self.attempt_number, t=end_time))
+            tr.in_attempt = False
+            r = self._finalize_track(tr, end_time)
+            if r is False:
+                return False
+            if r is not None:
+                result = r
+        self.tracker.tracks = []
+        return result
+
+
 def _reference_video_path():
     """Эталонный ролик для пробы скорости скана (dev: assets/, сборка:
     распакованные ресурсы PyInstaller)."""
@@ -940,6 +1064,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     if params is None:
         params = DEFAULT_PROCESSING_PARAMS.copy()
     min_strength = params.get('min_detection_strength', 0.5)
+    # отдельная попытка на каждого атлета (выключается в «Дополнительно»)
+    split_athletes = bool(params.get('split_athletes', 1.0))
     if model is None:
         _log(i18n.tr("Загрузка нейросети YOLO (при первом запуске - до ~20с)..."))
         model = load_yolo_model()
@@ -1049,9 +1175,10 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                             frame_skip, file_range_start, range_end)
             sample_count = total_frames
 
+        detector_cls = _MultiDetector if split_athletes else _Detector
         detector = None
         if stream is None:
-            detector = _Detector(model, roi, video_file,
+            detector = detector_cls(model, roi, video_file,
                                  analysis_rate=analysis_rate,
                                  real_duration=real_duration,
                                  params=params, min_strength=min_strength,
@@ -1073,7 +1200,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                     return
                 if detector is None:
                     # Стриминговый скан: rate известен только после бутстрапа
-                    detector = _Detector(model, roi, video_file,
+                    detector = detector_cls(model, roi, video_file,
                                          analysis_rate=stream.rate,
                                          real_duration=real_duration,
                                          params=params, min_strength=min_strength,

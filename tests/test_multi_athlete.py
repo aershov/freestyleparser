@@ -1,0 +1,262 @@
+"""Отдельная попытка на каждого атлета: трекер на синтетических детекциях.
+Шаг скана 1 с, пауза 2 с, окно подтверждения 2 сэмпла (как по умолчанию)."""
+import numpy as np
+import pytest
+
+import multi_athlete as M
+from utils import zones_duplicate
+
+RED, BLUE = 0, 12  # корзины оттенка
+
+
+def _hist(b):
+    h = np.zeros(M.HUE_BINS)
+    h[b] = 1.0
+    return h
+
+
+def _unit(t, x, y=0.5, color=None):
+    """Атлет «болтается» в бочке: рамка сдвигается каждый сэмпл -> сила
+    сигнала выше порога (как у живого атлета, а не у стоящего на берегу)."""
+    k = (int(t) * 7) % 5  # разное положение у любых двух соседних сэмплов
+    cx = x + 0.03 * (k - 2)
+    return {'box': (cx - 0.06, y - 0.08, cx + 0.06, y + 0.08),
+            'conf': 0.6 + 0.03 * k,
+            'color': _hist(color) if color is not None else None,
+            'mass': 0.3 if color is not None else 0.0}
+
+
+def run(timeline, duration):
+    """timeline(t) -> список (x, color) атлетов в кадре; -> [(start, end)]."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    out = []
+    for t in range(duration):
+        units = [_unit(t, x, color=c) for x, c in timeline(t)]
+        closed, _ev = tr.step(float(t), units)
+        out += [(c.start_time, c.end_time) for c in closed]
+    out += [(c.start_time, c.end_time) for c in tr.finish(float(duration))]
+    return sorted(out)
+
+
+def test_single_athlete_one_attempt():
+    att = run(lambda t: [(0.5, RED)] if 5 <= t < 40 else [], 60)
+    assert len(att) == 1
+    s, e = att[0]
+    assert 5 <= s <= 7 and 40 <= e <= 43
+
+
+def test_single_athlete_short_dropouts_do_not_split():
+    """Переворот / брызги: атлет пропадает на сэмпл - попытка не рвётся."""
+    att = run(lambda t: [(0.5, RED)] if 5 <= t < 40 and t % 7 else [], 60)
+    assert len(att) == 1
+
+
+def test_single_athlete_without_color():
+    """Тусклая лодка без надёжного цвета: работает по положению."""
+    att = run(lambda t: [(0.5, None)] if 5 <= t < 40 else [], 60)
+    assert len(att) == 1
+
+
+def test_case1_second_joins_first_leaves():
+    """A 5..40, B заходит в 30 и остаётся до 70: две пересекающиеся попытки."""
+    def tl(t):
+        units = []
+        if 5 <= t < 40:
+            units.append((0.3, RED))
+        if 30 <= t < 70:
+            units.append((0.7, BLUE))
+        return units
+    att = run(tl, 90)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert sa <= 7 and 40 <= ea <= 43
+    assert 30 <= sb <= 32 and 70 <= eb <= 73
+
+
+def test_case1_same_color_by_position():
+    """Одинаковые лодки: разделение по положению."""
+    def tl(t):
+        units = []
+        if 5 <= t < 40:
+            units.append((0.25, None))
+        if 30 <= t < 70:
+            units.append((0.75, None))
+        return units
+    att = run(tl, 90)
+    assert len(att) == 2
+
+
+def test_case2_visitor_inside():
+    """A 5..60, B заходит в 20 и уходит в 35: попытка A целиком + B внутри."""
+    def tl(t):
+        units = []
+        if 5 <= t < 60:
+            units.append((0.3, RED))
+        if 20 <= t < 35:
+            units.append((0.7, BLUE))
+        return units
+    att = run(tl, 80)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert sa <= 7 and 60 <= ea <= 63
+    assert 20 <= sb <= 22 and 35 <= eb <= 38
+
+
+def test_case3_handover_without_pause():
+    """A до 30, B с 30 без паузы (в кадре всё время один), другой цвет."""
+    def tl(t):
+        if 5 <= t < 30:
+            return [(0.5, RED)]
+        if 30 <= t < 60:
+            return [(0.5, BLUE)]
+        return []
+    att = run(tl, 80)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert ea <= 33 and 30 <= sb <= 32 and eb >= 60
+
+
+def test_case3_same_color_stays_one():
+    """Смена без паузы при одинаковом цвете не различима - одна попытка
+    (как было до разделения)."""
+    def tl(t):
+        if 5 <= t < 60:
+            return [(0.5, RED)]
+        return []
+    assert len(run(tl, 80)) == 1
+
+
+def test_static_person_is_not_attempt():
+    """Стоящий в области (берег, ожидание) без движения - не попытка."""
+    def tl(t):
+        return [(0.9, None)]
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2)
+    for t in range(30):
+        u = {'box': (0.85, 0.4, 0.95, 0.6), 'conf': 0.6, 'color': None, 'mass': 0}
+        closed, _ = tr.step(float(t), [u])
+        assert not closed
+    assert tr.finish(30.0) == []
+
+
+def test_group_units_attaches_boat_to_person():
+    dets = [{'box': (10, 10, 30, 40), 'conf': 0.8, 'cls': 'person'},
+            {'box': (5, 30, 40, 50), 'conf': 0.5, 'cls': 'boat'},
+            {'box': (100, 10, 120, 40), 'conf': 0.7, 'cls': 'person'},
+            {'box': (200, 30, 240, 50), 'conf': 0.6, 'cls': 'boat'}]
+    units = M.group_units(dets)
+    assert len(units) == 3
+    assert units[0]['box'] == [5, 10, 40, 50]
+    assert units[2]['person_box'] is None
+
+
+def test_hue_hist_ignores_grey():
+    import cv2
+    img = np.zeros((10, 10, 3), np.uint8)
+    img[:, :5] = (0, 0, 255)      # красный BGR
+    img[:, 5:] = (128, 128, 128)  # серая вода
+    h, mass = M.hue_hist(cv2.cvtColor(img, cv2.COLOR_BGR2HSV))
+    assert mass == pytest.approx(0.5)
+    assert h[0] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize('a, b, split, dup', [
+    ((10, 50), (40, 90), True, False),   # A и B пересекаются
+    ((10, 50), (20, 30), True, False),   # B внутри A
+    ((10, 50), (11, 49), True, True),    # пересканирование
+    ((10, 50), (40, 90), False, True),   # прежнее правило
+    ((10, 20), (20, 30), False, False),  # стык
+])
+def test_zones_duplicate(a, b, split, dup):
+    assert zones_duplicate(*a, *b, split) is dup
+
+
+# --- _MultiDetector в splitter.py: YOLO - заглушка, кадры - цветные лодки ---
+
+class _T:
+    def __init__(self, v):
+        self.v = np.array(v, dtype=float)
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.v
+
+
+class _Box:
+    def __init__(self, xyxy, cls, conf):
+        self.xyxy = [_T(xyxy)]
+        self.cls = [_T(cls)]
+        self.conf = [_T(conf)]
+
+
+class _FakeYolo:
+    """Отдаёт заранее заданные рамки по порядку вызовов."""
+    names = {0: 'person', 8: 'boat'}
+
+    def __init__(self, schedule):
+        self.schedule = schedule
+        self.i = 0
+
+    def __call__(self, frame, verbose=False):
+        boxes = self.schedule[self.i]
+        self.i += 1
+        return [type('R', (), {'boxes': [_Box(b, 0, c) for b, c in boxes]})()]
+
+
+@pytest.fixture
+def splitter_mod(monkeypatch):
+    import importlib.util
+    import os
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=None))
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location(
+        'splitter_multi_test', os.path.join(root, 'splitter.py'))
+    sp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sp)
+    return sp
+
+
+def test_multi_detector_two_athletes(splitter_mod):
+    """Кейс 1 целиком через _MultiDetector: красный A слева 2..25 с,
+    синий B справа 18..45 с. Две попытки, точка продолжения у первой -
+    начало ещё идущей попытки B."""
+    import cv2
+    from utils import DEFAULT_PROCESSING_PARAMS
+    H, W = 200, 400
+    schedule, frames = [], []
+    for t in range(60):
+        img = np.full((H, W, 3), 120, np.uint8)
+        boxes = []
+        k = (t * 7) % 5
+        if 2 <= t < 25:
+            x = 60 + 6 * k
+            cv2.rectangle(img, (x, 80), (x + 50, 130), (0, 0, 230), -1)
+            boxes.append(((x, 80, x + 50, 130), 0.6 + 0.03 * k))
+        if 18 <= t < 45:
+            x = 280 + 6 * k
+            cv2.rectangle(img, (x, 80), (x + 50, 130), (230, 0, 0), -1)
+            boxes.append(((x, 80, x + 50, 130), 0.6 + 0.03 * k))
+        schedule.append(boxes)
+        frames.append(img)
+    got = []
+    det = splitter_mod._MultiDetector(
+        _FakeYolo(schedule), None, '/v/a.MTS', analysis_rate=1.0,
+        real_duration=60.0, params=dict(DEFAULT_PROCESSING_PARAMS),
+        min_strength=0.3, attempt_number=1,
+        callback=lambda a: got.append(a) or True, scan_mode=True)
+    for t, img in enumerate(frames):
+        assert det.process_sample(float(t), img) is not False
+    det.finish()
+    assert len(got) == 2
+    a, b = got
+    assert (a.number, b.number) == (1, 2)
+    assert a.start <= 4 and 25 <= a.end <= 28
+    assert 18 <= b.start <= 20 and 45 <= b.end <= 48
+    assert a.resume_pos == b.start
+    assert not hasattr(b, 'resume_pos')
+    assert a.thumb_t is not None and b.thumb_t is not None

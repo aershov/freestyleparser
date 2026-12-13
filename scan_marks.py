@@ -31,6 +31,7 @@ from PIL import Image, ImageTk
 
 import i18n
 from player import VideoPreviewPopup
+from utils import zones_duplicate
 
 
 class ScanMarksMixin:
@@ -42,10 +43,13 @@ class ScanMarksMixin:
         """Callback сканирования (вызывается из рабочего потока): запоминаем кандидата.
         Ничего не режем - только микропревью и запись в состояние.
         Кандидаты, пересекающиеся с уже найденными, пропускаются."""
+        split = bool((getattr(self, 'processing_params', None) or {})
+                     .get('split_athletes', 1.0))
         with self._candidates_lock:
             for c in self.candidates:
                 if c['file'] == attempt.source_video and \
-                        max(c['start'], attempt.start) < min(c['end'], attempt.end):
+                        zones_duplicate(c['start'], c['end'],
+                                        attempt.start, attempt.end, split):
                     return self.processing  # дубль области - пропускаем
             # max+1, а не len+1: после очистки ненарезанных номер не должен
             # совпасть с оставшимися (иначе перезапишется их cand_NNN.jpg)

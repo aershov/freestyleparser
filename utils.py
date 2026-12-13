@@ -25,7 +25,27 @@ DEFAULT_PROCESSING_PARAMS = {
     'reid_embed_rate': 3.0,        # OSNet-эмбеддинги внутри попытки, шт/сек реала (5 = каждый сэмпл)
     'precise_left_margin': 3.5,    # Насколько влево от кандидата искать точное начало, сек
     'precise_analysis_fps': 3.0,   # Частота анализа в точной стадии, сэмплов/сек реала (было 5)
+    'split_athletes': 1.0,         # 1 - отдельная попытка на каждого атлета, 0 - одна общая
 }
+
+
+# Попытки разных атлетов могут пересекаться по времени; дублем (повторный
+# скан той же области) считается только почти совпадающая зона
+DUPLICATE_ZONE_IOU = 0.7
+
+
+def zones_duplicate(a_start, a_end, b_start, b_end, split_athletes=True):
+    """Зона b - дубль уже найденной a (в одном исходнике)?
+    split_athletes=False - прежнее правило: любое пересечение.
+    Иначе - пересечение больше DUPLICATE_ZONE_IOU от объединения: попытка
+    второго атлета, частично или целиком лежащая внутри первой, не дубль."""
+    inter = min(a_end, b_end) - max(a_start, b_start)
+    if inter <= 0:
+        return False
+    if not split_athletes:
+        return True
+    union = max(a_end, b_end) - min(a_start, b_start)
+    return union > 0 and inter / union > DUPLICATE_ZONE_IOU
 
 CAMERA_PATHS = [
     {

@@ -441,5 +441,8 @@
   "Дополнительно ▸": "Advanced ▸",
   "Дополнительно ▾": "Advanced ▾",
   "Параметры детекции и сканирования": "Detection and scan settings",
-  "Диагностика запущена, проверяю ffmpeg...": "Diagnostics started, checking ffmpeg..."
+  "Диагностика запущена, проверяю ffmpeg...": "Diagnostics started, checking ffmpeg...",
+  "  [START] Ещё один атлет на {t:.2f}s (на споте: {n}) - отдельная попытка": "  [START] Another athlete at {t:.2f}s (on the spot: {n}) - separate attempt",
+  "Отдельная попытка на каждого атлета": "Separate attempt for each athlete",
+  "Если на споте несколько атлетов (второй зашёл, пока\nпервый катается, или сменил его без паузы), у каждого\nсвоя попытка; попытки могут пересекаться по времени.\nВыключено - одна общая попытка, пока на споте кто-то есть.": "When several athletes share the spot (a second one joins\nwhile the first is riding, or takes over without a pause),\neach gets their own attempt; attempts may overlap in time.\nOff - one shared attempt while anyone is on the spot."
 }

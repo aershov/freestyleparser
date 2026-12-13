@@ -1,0 +1,484 @@
+"""Библиотека атлетов (линия 2.x): личные атлеты, их образцы признаков
+и подключённые банки (поделиться / банк клуба / общий банк).
+
+Чистый Python + numpy + yaml: без tkinter и torch, строк UI здесь нет
+(ошибки - исключения с полями, текст для пользователя формирует UI).
+
+Раскладка в <app_folder>/athletes/:
+    index.yaml        {schema: 1,
+                       athletes: {<uuid>: {name, created, last_seen, is_me,
+                                           same_as: [{bank, id}], consent?}},
+                       banks: [{id, name, author, version, feature_version,
+                                path, priority}],
+                       migrations: {registry: {...}}}
+    <uuid>.npz        образцы атлета: vest (N, 1664), boat (N, 18),
+                      quality (N), feature_version (N), created (N)
+    banks/<id>.npz    импортированные банки (формат export_bank)
+
+Ключ атлета - UUID, имя только для показа (атлетов можно переименовывать,
+одинаковые имена не ломают привязки). Образцы банков не вливаются
+в личных атлетов: связь «это тот же человек» - same_as.
+
+Формат банка (.npz, один файл):
+    meta         json-строка: {bank_id, name, author, version,
+                 feature_version, created,
+                 athletes: [{id, name, consent: null | {by, date, method}}]}
+    vest, boat, quality   образцы (строки)
+    athlete      индекс атлета в meta.athletes для каждого образца
+Банк читается без allow_pickle (файл может прийти от другого человека).
+"""
+
+import datetime
+import json
+import os
+import shutil
+import tempfile
+import uuid
+
+import numpy as np
+import yaml
+
+FEATURE_VERSION = 'hsv1152+osnet512+boat18/v1'
+VEST_DIM = 1152 + 512   # HSV-гистограмма жилета/шлема + OSNet (как attempts_v2)
+HSV_DIM = 1152          # первые HSV_DIM - гистограмма, дальше - OSNet
+BOAT_DIM = 18           # hue-бины лодки
+MAX_SAMPLES = 20        # образцов на атлета (лучшие по quality)
+SCHEMA = 1
+LOCAL_SOURCE = 'local'
+
+
+class LibraryError(Exception):
+    """Базовая ошибка библиотеки атлетов."""
+
+
+class UnknownAthleteError(LibraryError, KeyError):
+    def __init__(self, athlete_id):
+        super().__init__(f'unknown athlete: {athlete_id}')
+        self.athlete_id = athlete_id
+
+
+class BankFormatError(LibraryError):
+    """Файл банка повреждён или не в формате export_bank."""
+
+
+class BankVersionError(LibraryError):
+    """Импорт банка, который уже подключён в той же или более новой версии."""
+
+    def __init__(self, bank_id, installed, offered):
+        super().__init__(f'bank {bank_id}: installed version {installed}, '
+                         f'offered {offered} is not newer')
+        self.bank_id = bank_id
+        self.installed = installed
+        self.offered = offered
+
+
+def _now():
+    return datetime.datetime.now().replace(microsecond=0).isoformat()
+
+
+def _version_key(v):
+    """Версия банка: int или строка вида '1.2.3' -> кортеж для сравнения."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return (int(v),)
+    parts = []
+    for p in str(v).strip().lstrip('vV').split('.'):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    while len(parts) > 1 and parts[-1] == 0:   # 1.0 == 1
+        parts.pop()
+    return tuple(parts) or (0,)
+
+
+def _atomic_write(path, write):
+    """write(fh) пишет в временный файл рядом, затем os.replace."""
+    d = os.path.dirname(path) or '.'
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.tmp-', suffix=os.path.splitext(path)[1])
+    try:
+        with os.fdopen(fd, 'wb') as fh:
+            write(fh)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _norm_samples(vests, boats):
+    """Нормировка как в AthleteAttribution: vest по L2, boat по сумме."""
+    return {'vest': [v / max(np.linalg.norm(v), 1e-9) for v in vests],
+            'boat': [b / max(b.sum(), 1e-9) for b in boats]}
+
+
+class AthleteLibrary:
+    def __init__(self, app_folder):
+        self.root = os.path.join(app_folder, 'athletes')
+        self.index_file = os.path.join(self.root, 'index.yaml')
+        self.banks_dir = os.path.join(self.root, 'banks')
+        self._index = None
+        self._bank_cache = {}       # bank_id -> загруженный банк
+        self._matching_cache = None
+
+    # === index.yaml ===
+
+    @property
+    def index(self):
+        if self._index is None:
+            self._index = self._load_index()
+        return self._index
+
+    def _load_index(self):
+        idx = None
+        if os.path.exists(self.index_file):
+            with open(self.index_file, 'r', encoding='utf-8') as fh:
+                idx = yaml.safe_load(fh)
+        idx = idx or {}
+        idx.setdefault('schema', SCHEMA)
+        idx['athletes'] = idx.get('athletes') or {}
+        idx['banks'] = idx.get('banks') or []
+        idx['migrations'] = idx.get('migrations') or {}
+        for a in idx['athletes'].values():
+            a['same_as'] = a.get('same_as') or []
+            a['is_me'] = bool(a.get('is_me', False))
+        return idx
+
+    def _save_index(self):
+        data = yaml.safe_dump(self.index, allow_unicode=True,
+                              default_flow_style=False, sort_keys=False)
+        _atomic_write(self.index_file, lambda fh: fh.write(data.encode('utf-8')))
+        self._matching_cache = None
+
+    def _athlete(self, athlete_id):
+        a = self.index['athletes'].get(athlete_id)
+        if a is None:
+            raise UnknownAthleteError(athlete_id)
+        return a
+
+    # === Атлеты ===
+
+    def athletes(self):
+        """{uuid: запись index.yaml} (копия)."""
+        return {k: dict(v) for k, v in self.index['athletes'].items()}
+
+    def name(self, athlete_id):
+        return self._athlete(athlete_id)['name']
+
+    def create(self, name):
+        athlete_id = str(uuid.uuid4())
+        now = _now()
+        self.index['athletes'][athlete_id] = {
+            'name': str(name).strip(), 'created': now, 'last_seen': None,
+            'is_me': False, 'same_as': []}
+        self._save_index()
+        return athlete_id
+
+    def rename(self, athlete_id, name):
+        self._athlete(athlete_id)['name'] = str(name).strip()
+        self._save_index()
+
+    def forget(self, athlete_id):
+        """Удаляет атлета, его образцы и ссылки same_as на него."""
+        self._athlete(athlete_id)
+        del self.index['athletes'][athlete_id]
+        for a in self.index['athletes'].values():
+            a['same_as'] = [s for s in a['same_as'] if s.get('id') != athlete_id]
+        f = self._samples_file(athlete_id)
+        if os.path.exists(f):
+            os.remove(f)
+        self._save_index()
+
+    def find_by_name(self, name):
+        """Первый (раньше созданный) атлет с таким именем, без учёта
+        регистра. Порядок index.yaml = порядок создания."""
+        key = str(name).strip().casefold()
+        for k, a in self.index['athletes'].items():
+            if str(a.get('name', '')).strip().casefold() == key:
+                return k
+        return None
+
+    def set_me(self, athlete_id):
+        """Отмечает «это я» (один атлет); None - снять отметку."""
+        if athlete_id is not None:
+            self._athlete(athlete_id)
+        for k, a in self.index['athletes'].items():
+            a['is_me'] = (k == athlete_id)
+        self._save_index()
+
+    def me(self):
+        for k, a in self.index['athletes'].items():
+            if a.get('is_me'):
+                return k
+        return None
+
+    def link(self, local_id, bank_id, bank_athlete_id):
+        """Связь «локальный атлет = атлет банка» (образцы банка добавляются
+        к локальному при сопоставлении, сам атлет банка отдельно не идёт)."""
+        a = self._athlete(local_id)
+        ref = {'bank': bank_id, 'id': bank_athlete_id}
+        if ref not in a['same_as']:
+            a['same_as'].append(ref)
+            self._save_index()
+
+    def unlink(self, local_id, bank_id, bank_athlete_id):
+        a = self._athlete(local_id)
+        ref = {'bank': bank_id, 'id': bank_athlete_id}
+        if ref in a['same_as']:
+            a['same_as'].remove(ref)
+            self._save_index()
+
+    # === Образцы ===
+
+    def _samples_file(self, athlete_id):
+        return os.path.join(self.root, f'{athlete_id}.npz')
+
+    def _load_samples(self, athlete_id):
+        f = self._samples_file(athlete_id)
+        if not os.path.exists(f):
+            return {'vest': np.zeros((0, VEST_DIM)), 'boat': np.zeros((0, BOAT_DIM)),
+                    'quality': np.zeros(0), 'feature_version': np.array([], dtype=str),
+                    'created': np.array([], dtype=str)}
+        with np.load(f, allow_pickle=False) as d:
+            return {k: d[k] for k in ('vest', 'boat', 'quality',
+                                       'feature_version', 'created')}
+
+    def _save_samples(self, athlete_id, s):
+        _atomic_write(self._samples_file(athlete_id),
+                      lambda fh: np.savez(fh, **s))
+
+    def add_sample(self, athlete_id, vest, boat, quality=1.0):
+        """Добавляет образец. False - образец пустой (нет OSNet-части) и не
+        сохранён. Хранится не более MAX_SAMPLES лучших по quality
+        (при равенстве - свежие)."""
+        a = self._athlete(athlete_id)
+        vest = np.asarray(vest, dtype=float).reshape(-1)
+        boat = np.zeros(BOAT_DIM) if boat is None else np.asarray(boat, dtype=float).reshape(-1)
+        if vest.shape != (VEST_DIM,) or boat.shape != (BOAT_DIM,):
+            raise ValueError(f'sample shape vest={vest.shape} boat={boat.shape}, '
+                             f'expected ({VEST_DIM},) and ({BOAT_DIM},)')
+        if float(np.linalg.norm(vest[HSV_DIM:])) < 1e-6:
+            return False
+        s = self._load_samples(athlete_id)
+        now = _now()
+        s = {'vest': np.vstack([s['vest'], vest]),
+             'boat': np.vstack([s['boat'], boat]),
+             'quality': np.append(s['quality'], float(quality)),
+             'feature_version': np.append(s['feature_version'], FEATURE_VERSION),
+             'created': np.append(s['created'], now)}
+        n = len(s['quality'])
+        if n > MAX_SAMPLES:
+            # по quality убыв., при равенстве - более поздний индекс (свежее)
+            order = sorted(range(n), key=lambda i: (-s['quality'][i], -i))
+            keep = sorted(order[:MAX_SAMPLES])
+            s = {k: v[keep] for k, v in s.items()}
+        self._save_samples(athlete_id, s)
+        a['last_seen'] = now
+        self._save_index()
+        return True
+
+    def samples(self, athlete_id):
+        """Образцы совместимой версии признаков:
+        {'vest': (N, 1664), 'boat': (N, 18), 'quality': (N,)}."""
+        self._athlete(athlete_id)
+        s = self._load_samples(athlete_id)
+        ok = s['feature_version'] == FEATURE_VERSION
+        return {'vest': s['vest'][ok], 'boat': s['boat'][ok],
+                'quality': s['quality'][ok]}
+
+    # === Банки ===
+
+    def export_bank(self, ids, path, name, author, version=1, bank_id=None):
+        """Экспорт атлетов ids в один .npz банка. bank_id - чтобы выпустить
+        новую версию уже розданного банка (иначе новый uuid). -> bank_id."""
+        bank_id = bank_id or str(uuid.uuid4())
+        athletes, vests, boats, quals, idx = [], [], [], [], []
+        for i, aid in enumerate(ids):
+            a = self._athlete(aid)
+            athletes.append({'id': aid, 'name': a['name'],
+                             'consent': a.get('consent')})
+            s = self.samples(aid)
+            for v, b, q in zip(s['vest'], s['boat'], s['quality']):
+                vests.append(v)
+                boats.append(b)
+                quals.append(q)
+                idx.append(i)
+        meta = {'bank_id': bank_id, 'name': name, 'author': author,
+                'version': version, 'feature_version': FEATURE_VERSION,
+                'created': _now(), 'athletes': athletes}
+        arrays = {
+            'meta': np.array(json.dumps(meta, ensure_ascii=False)),
+            'vest': np.array(vests, dtype=float).reshape(-1, VEST_DIM),
+            'boat': np.array(boats, dtype=float).reshape(-1, BOAT_DIM),
+            'quality': np.array(quals, dtype=float),
+            'athlete': np.array(idx, dtype=np.int32)}
+        _atomic_write(path, lambda fh: np.savez(fh, **arrays))
+        return bank_id
+
+    @staticmethod
+    def read_bank(path):
+        """Читает и проверяет файл банка -> {'meta', 'vest', 'boat',
+        'quality', 'athlete'}. BankFormatError при любой несостыковке."""
+        try:
+            with np.load(path, allow_pickle=False) as d:
+                meta = json.loads(str(d['meta']))
+                b = {'meta': meta, 'vest': d['vest'], 'boat': d['boat'],
+                     'quality': d['quality'], 'athlete': d['athlete']}
+        except Exception as e:
+            raise BankFormatError(f'{path}: {e}') from e
+        n = len(b['athlete'])
+        na = len(meta.get('athletes') or [])
+        if (not meta.get('bank_id') or b['vest'].shape != (n, VEST_DIM)
+                or b['boat'].shape != (n, BOAT_DIM) or b['quality'].shape != (n,)
+                or (n and (b['athlete'].min() < 0 or b['athlete'].max() >= na))):
+            raise BankFormatError(f'{path}: inconsistent bank arrays')
+        return b
+
+    def banks(self):
+        """Подключённые банки (копии записей index.yaml) по priority."""
+        return [dict(b) for b in sorted(self.index['banks'],
+                                        key=lambda b: b.get('priority', 0))]
+
+    def _bank_entry(self, bank_id):
+        for b in self.index['banks']:
+            if b['id'] == bank_id:
+                return b
+        return None
+
+    def import_bank(self, path):
+        """Подключает банк (копия в athletes/banks/). Тот же bank_id уже
+        подключён - заменяется целиком, если версия новее, иначе
+        BankVersionError. -> bank_id."""
+        b = self.read_bank(path)
+        meta = b['meta']
+        bank_id = str(meta['bank_id'])
+        old = self._bank_entry(bank_id)
+        if old is not None and _version_key(meta.get('version', 0)) <= \
+                _version_key(old.get('version', 0)):
+            raise BankVersionError(bank_id, old.get('version'), meta.get('version'))
+        rel = os.path.join('banks', f'{bank_id}.npz')
+        dst = os.path.join(self.root, rel)
+
+        def copy(fh):
+            with open(path, 'rb') as src:
+                shutil.copyfileobj(src, fh)
+        _atomic_write(dst, copy)
+        entry = {'id': bank_id, 'name': meta.get('name'),
+                 'author': meta.get('author'), 'version': meta.get('version'),
+                 'feature_version': meta.get('feature_version'),
+                 'path': rel.replace(os.sep, '/')}
+        if old is not None:
+            entry['priority'] = old.get('priority', 0)
+            old.clear()
+            old.update(entry)
+        else:
+            entry['priority'] = 1 + max((x.get('priority', 0)
+                                         for x in self.index['banks']), default=0)
+            self.index['banks'].append(entry)
+        self._bank_cache.pop(bank_id, None)
+        self._save_index()
+        return bank_id
+
+    def remove_bank(self, bank_id):
+        """Отключает банк и удаляет его копию. Связи same_as на атлетов
+        банка остаются (банк можно подключить снова)."""
+        e = self._bank_entry(bank_id)
+        if e is None:
+            return False
+        self.index['banks'].remove(e)
+        f = os.path.join(self.root, e['path'])
+        if os.path.exists(f):
+            os.remove(f)
+        self._bank_cache.pop(bank_id, None)
+        self._save_index()
+        return True
+
+    def set_bank_priority(self, bank_id, priority):
+        e = self._bank_entry(bank_id)
+        if e is None:
+            raise LibraryError(f'unknown bank: {bank_id}')
+        e['priority'] = priority
+        self._save_index()
+
+    def _load_bank(self, entry):
+        bid = entry['id']
+        if bid not in self._bank_cache:
+            try:
+                self._bank_cache[bid] = self.read_bank(
+                    os.path.join(self.root, entry['path']))
+            except BankFormatError:
+                self._bank_cache[bid] = None
+        return self._bank_cache[bid]
+
+    def _bank_athlete_samples(self, bank):
+        """{athlete_id: (name, [vest], [boat])} совместимой версии."""
+        meta = bank['meta']
+        out = {}
+        if meta.get('feature_version') != FEATURE_VERSION:
+            return out
+        for i, a in enumerate(meta['athletes']):
+            sel = bank['athlete'] == i
+            out[str(a['id'])] = (a.get('name'), list(bank['vest'][sel]),
+                                 list(bank['boat'][sel]))
+        return out
+
+    # === Сопоставление ===
+
+    def matching_banks(self):
+        """Банки для AthleteAttribution.attempt_athlete_sim:
+        {key: {'name', 'vest': [норм. векторы], 'boat': [...], 'source'}}.
+        key - uuid локального атлета или '<bank_id>:<athlete_id>'.
+        Приоритет: личная библиотека > банки по priority (меньше - выше):
+        атлет банка, уже связанный same_as с локальным или встречающийся
+        в банке выше по приоритету (или совпадающий по id с локальным),
+        отдельно не добавляется."""
+        if self._matching_cache is not None:
+            return self._matching_cache
+        banks = [(e, self._load_bank(e)) for e in self.banks()]
+        bank_samples = {e['id']: self._bank_athlete_samples(b)
+                        for e, b in banks if b is not None}
+        out = {}
+        taken = set(self.index['athletes'])     # id атлетов, уже представленных
+        for aid, a in self.index['athletes'].items():
+            s = self.samples(aid)
+            vests, boats = list(s['vest']), list(s['boat'])
+            for ref in a['same_as']:
+                linked = bank_samples.get(ref.get('bank'), {}).get(ref.get('id'))
+                taken.add(ref.get('id'))
+                if linked:
+                    vests += linked[1]
+                    boats += linked[2]
+            if not vests:
+                continue
+            out[aid] = dict(_norm_samples(vests, boats), name=a['name'],
+                            source=LOCAL_SOURCE)
+        for e, _ in banks:
+            for bid, (name, vests, boats) in bank_samples.get(e['id'], {}).items():
+                if bid in taken or not vests:
+                    continue
+                taken.add(bid)
+                out[f"{e['id']}:{bid}"] = dict(_norm_samples(vests, boats),
+                                               name=name, source=e['id'])
+        self._matching_cache = out
+        return out
+
+    # === Миграция 1.x ===
+
+    def migrate_registry(self, old_npz_path):
+        """Однократный перенос athlete_registry.npz (имя -> атлет).
+        Старый файл не трогается. -> число перенесённых образцов
+        (0, если перенос уже был или файла нет)."""
+        if 'registry' in self.index['migrations'] or not os.path.exists(old_npz_path):
+            return 0
+        with np.load(old_npz_path, allow_pickle=True) as d:
+            names, vests, boats = list(d['names']), d['vest'], d['boat']
+        count = 0
+        for i, name in enumerate(names):
+            name = str(name)
+            aid = self.find_by_name(name) or self.create(name)
+            if self.add_sample(aid, vests[i], boats[i]):
+                count += 1
+        self.index['migrations']['registry'] = {
+            'path': os.path.abspath(old_npz_path), 'date': _now(), 'samples': count}
+        self._save_index()
+        return count

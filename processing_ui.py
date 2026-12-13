@@ -123,6 +123,23 @@ class ProcessingBlocksMixin:
                                          command=self.clear_roi)
         self.button_clear_roi.pack(side=tk.LEFT, padx=5)
         self._attach_tooltip(self.button_clear_roi, i18n.tr("Стереть область интереса"))
+        self.button_entry_zone = tk.Button(self.frame_roi_controls, text=i18n.tr("Зона входа"),
+                                           command=self.start_entry_zone)
+        self.button_entry_zone.pack(side=tk.LEFT, padx=5)
+        self._attach_tooltip(
+            self.button_entry_zone,
+            i18n.tr("Необязательно: обведите внутри ROI саму бочку/пену\n"
+                    "(зелёный контур). Попытку открывает только атлет,\n"
+                    "чья лодка заехала в эту зону, - ждущие в улове и\n"
+                    "проплывающие мимо не считаются. Дальше атлет\n"
+                    "ведётся по всей ROI (петли, вылеты).\n"
+                    "Кликайте точки, двойной клик - завершить,\n"
+                    "Backspace - убрать последнюю точку."))
+        self.button_clear_zone = tk.Button(self.frame_roi_controls, text=i18n.tr("Сбросить зону"),
+                                           command=self.clear_entry_zone)
+        self.button_clear_zone.pack(side=tk.LEFT, padx=5)
+        self._attach_tooltip(self.button_clear_zone,
+                             i18n.tr("Стереть зону входа (зоной станет вся ROI)"))
 
         # подпись режима (для полигона не нужна - подсказка в тултипе кнопки)
         self.label_roi = tk.Label(self.frame_roi, text="")
@@ -248,7 +265,7 @@ class ProcessingBlocksMixin:
         self.size_filter_var = tk.BooleanVar(
             value=bool(self.processing_params.get('size_filter', 1.0)))
         self.check_size_filter = tk.Checkbutton(
-            self.params_grid, text=i18n.tr("Игнорировать тех, кто не на споте"),
+            self.params_grid, text=i18n.tr("Игнорировать слишком мелких и крупных"),
             variable=self.size_filter_var)
         self.check_size_filter.grid(row=4 + (adv_i + 1) // 2, column=0,
                                     columnspan=4, sticky='w', pady=1)
@@ -261,12 +278,12 @@ class ProcessingBlocksMixin:
                     "Выключено - одна общая попытка, пока на споте кто-то есть."))
         self._attach_tooltip(
             self.check_size_filter,
-            i18n.tr("Скан запоминает типичный размер атлета в бочке и\n"
-                    "полосу кадра, где идут попытки, и пропускает тех,\n"
-                    "кто вдвое меньше (далеко за спотом) или втрое больше\n"
-                    "(проходит у камеры), а ждущих в улове выше полосы\n"
-                    "не считает началом попытки. Первые ~15 сэмплов\n"
-                    "попыток фильтр учится; выученное хранится с ROI дня."))
+            i18n.tr("Страховка: скан запоминает типичный размер атлета\n"
+                    "в зоне входа и пропускает тех, кто втрое меньше\n"
+                    "(далеко за спотом) или втрое больше (проходит у\n"
+                    "камеры). Первые ~15 сэмплов попыток фильтр учится;\n"
+                    "выученное хранится с ROI дня. Кто на споте, а кто\n"
+                    "ждёт в улове, решает зона входа, а не размер."))
 
         # --- Слоумо: чекбокс + коэффициент, справа - «Дополнительно» ---
         slowmo_box = tk.Frame(self.params_grid)
@@ -684,6 +701,7 @@ class ProcessingBlocksMixin:
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""
         self.learned = None  # выученное сканом - своё у каждого дня
+        self.entry_zone = None
         if os.path.exists(self.processing_config_file):
             with open(self.processing_config_file, "r", encoding="utf-8") as f:
                 config = yaml.safe_load(f) or {}
@@ -693,6 +711,11 @@ class ProcessingBlocksMixin:
                         roi_data = config['processing-config']['roi']
                         if roi_data is not None:
                             if isinstance(roi_data, dict):
+                                ez = roi_data.get('entry_zone')
+                                if isinstance(ez, list) and len(ez) >= 3 and all(
+                                        isinstance(p, (list, tuple)) and len(p) == 2
+                                        for p in ez):
+                                    self.entry_zone = [list(map(float, p)) for p in ez]
                                 if 'rectangle' in roi_data:
                                     # tuple + нормализация: старые файлы могли
                                     # сохранить перевёрнутый прямоугольник
@@ -815,6 +838,9 @@ class ProcessingBlocksMixin:
                 }
         else:
             config['processing-config']['roi'] = None
+        if self.roi and getattr(self, 'entry_zone', None):
+            config['processing-config']['roi']['entry_zone'] = \
+                [list(p) for p in self.entry_zone]
         if getattr(self, 'learned', None):
             config['processing-config']['learned'] = self.learned
 
@@ -836,16 +862,22 @@ class ProcessingBlocksMixin:
         споте»; None, если его нет или ROI с тех пор изменился."""
         learned = getattr(self, 'learned', None)
         if not learned or learned.get('roi_mode') != self.roi_mode \
-                or learned.get('roi') != self._roi_key():
+                or learned.get('roi') != self._roi_key() \
+                or learned.get('entry_zone') != self._zone_key():
             return None
         return learned
+
+    def _zone_key(self):
+        zone = getattr(self, 'entry_zone', None)
+        return [list(p) for p in zone] if zone else None
 
     def _store_learned(self, out):
         """Сохраняет выученное сканом в processing.yaml дня (только секцию
         learned - из рабочего потока, без чтения виджетов)."""
         if not out:
             return
-        self.learned = dict(out, roi_mode=self.roi_mode, roi=self._roi_key())
+        self.learned = dict(out, roi_mode=self.roi_mode, roi=self._roi_key(),
+                            entry_zone=self._zone_key())
         path = self.processing_config_file
         try:
             config = {}
@@ -869,6 +901,10 @@ class ProcessingBlocksMixin:
         if getattr(self, '_roi_locked', False):
             return
         self.canvas.focus_set()
+        if getattr(self, 'drawing_zone', False):
+            self.zone_points.append((event.x, event.y))
+            self._draw_zone_points(self.zone_points, closed=False)
+            return
         if self.roi_mode == "rectangle":
             self.start_x = event.x
             self.start_y = event.y
@@ -931,6 +967,11 @@ class ProcessingBlocksMixin:
         """Backspace: убрать последнюю точку рисуемого многоугольника"""
         if getattr(self, '_roi_locked', False):
             return "break"
+        if getattr(self, 'drawing_zone', False):
+            if self.zone_points:
+                self.zone_points.pop()
+                self._draw_zone_points(self.zone_points, closed=False)
+            return "break"
         if self.roi_mode != "polygon" or not self.drawing_polygon \
                 or not self.roi_points:
             return "break"
@@ -951,6 +992,14 @@ class ProcessingBlocksMixin:
     def finish_polygon(self, event):
         """Завершает рисование многоугольника"""
         if getattr(self, '_roi_locked', False):
+            return
+        if getattr(self, 'drawing_zone', False):
+            if len(self.zone_points) >= 3:
+                self.entry_zone = [list(self._canvas_pt_to_pct(x, y))
+                                   for x, y in self.zone_points]
+                self.drawing_zone = False
+                self._draw_entry_zone()
+                self.log(i18n.tr("Зона входа создана с {n} точками", n=len(self.zone_points)))
             return
         if self.roi_mode == "polygon" and self.drawing_polygon and len(self.roi_points) >= 3:
             # Замыкаем многоугольник
@@ -974,6 +1023,53 @@ class ProcessingBlocksMixin:
         self.roi_points = []
         self.drawing_polygon = False
         self.dragging = False
+
+    # --- зона входа: второй контур внутри ROI ---
+
+    ZONE_COLOR = "#33dd33"
+
+    def start_entry_zone(self):
+        """Кнопка «Зона входа»: следующие клики по канве - точки зоны."""
+        if getattr(self, '_roi_locked', False):
+            return
+        self.drawing_polygon = False
+        self.dragging = False
+        self.drawing_zone = True
+        self.zone_points = []
+        self.canvas.delete("zone_polygon")
+        self.canvas.delete("zone_points")
+        self.canvas.focus_set()
+        self.log(i18n.tr("Зона входа: кликайте точки вокруг бочки, двойной клик - завершить"))
+
+    def clear_entry_zone(self):
+        """Кнопка «Сбросить зону»: зоной входа становится вся ROI."""
+        if getattr(self, '_roi_locked', False):
+            return
+        self.canvas.delete("zone_polygon")
+        self.canvas.delete("zone_points")
+        self.entry_zone = None
+        self.zone_points = []
+        self.drawing_zone = False
+
+    def _draw_zone_points(self, points, closed):
+        """Контур зоны входа по точкам канвы (зелёный, поверх ROI)."""
+        self.canvas.delete("zone_polygon")
+        self.canvas.delete("zone_points")
+        for x, y in points:
+            self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3,
+                                    fill=self.ZONE_COLOR, tags="zone_points")
+        n = len(points)
+        for i in range(n if closed else n - 1):
+            p1, p2 = points[i], points[(i + 1) % n]
+            self.canvas.create_line(p1[0], p1[1], p2[0], p2[1], fill=self.ZONE_COLOR,
+                                    width=2, dash=(6, 3), tags="zone_polygon")
+
+    def _draw_entry_zone(self):
+        """Сохранённая зона входа (проценты кадра) на канве."""
+        zone = getattr(self, 'entry_zone', None)
+        if zone:
+            self._draw_zone_points([self._pct_to_canvas_pt(x, y) for x, y in zone],
+                                   closed=True)
 
     def switch_roi_mode(self, mode):
         """Переключает режим ROI между прямоугольником и многоугольником"""
@@ -1050,6 +1146,7 @@ class ProcessingBlocksMixin:
                     p2 = pixel_points[(i + 1) % len(pixel_points)]
                     self.canvas.create_line(p1[0], p1[1], p2[0], p2[1],
                                             fill="red", width=2, tags="roi_polygon")
+        self._draw_entry_zone()
         return True
 
     def refresh_canvas_from_folder(self):

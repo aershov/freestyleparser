@@ -604,13 +604,18 @@ def test_learned_saved_with_roi_and_reset_on_roi_change(tmp_path):
     cfg = tmp_path / 'processing.yaml'
     cfg.write_text(yaml.dump({'processing-config': {'roi_mode': 'polygon', 'x': 1}}))
     app = SimpleNamespace(roi=[(1.0, 2.0), (3.0, 4.0), (5.0, 1.0)], roi_mode='polygon',
+                          entry_zone=None,
                           processing_config_file=str(cfg), log=lambda *a: None)
-    for name in ('_roi_key', '_learned_seed', '_store_learned'):
+    for name in ('_roi_key', '_zone_key', '_learned_seed', '_store_learned'):
         setattr(app, name, getattr(P, name).__get__(app))
     assert app._learned_seed() is None
-    app._store_learned({'size': 0.2, 'band_top': 0.3})
+    app._store_learned({'size': 0.2})
     saved = yaml.safe_load(cfg.read_text())['processing-config']
     assert saved['x'] == 1 and saved['learned']['size'] == 0.2
-    assert app._learned_seed()['band_top'] == 0.3
+    assert app._learned_seed()['size'] == 0.2
+    app.entry_zone = [[1.0, 3.0], [3.0, 3.5], [4.0, 2.0]]   # нарисовали зону
+    assert app._learned_seed() is None
+    app._store_learned({'size': 0.3})
+    assert app._learned_seed()['size'] == 0.3
     app.roi = [(1.0, 2.0), (3.0, 4.0), (6.0, 1.0)]   # ROI поправили
     assert app._learned_seed() is None

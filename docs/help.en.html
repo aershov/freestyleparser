@@ -78,6 +78,19 @@ the feature bowl on the wave. Two modes:</p>
   <li><b>Polygon</b> — click the points, double-click finishes the shape.</li>
 </ul>
 <p>«Clear» resets the ROI. The markup is stored in the day config.</p>
+<p>Draw the <b>ROI</b> with a margin: everywhere the athlete and boat can be
+during an attempt, including the head, loops and flights out of the foam. The
+athlete is then fully in frame and is detected more reliably.</p>
+<p>The <b>entry zone</b> (optional, green dashed line) is a second outline
+inside the ROI around the hole/foam itself, where riding starts. Press «Entry
+zone», click the points, double-click finishes (Backspace removes a point).
+Only an athlete whose boat (the bottom of the athlete's box) gets into the zone
+opens an attempt — athletes waiting in the eddy or paddling past, even inside
+the ROI, do not. After that the athlete is followed across the whole ROI:
+loops and flights do not break the attempt. It closes when the athlete has
+been out of the zone longer than the pause between attempts; the end is the
+last moment in the zone and the start is the approach to the zone. «Reset zone»
+makes the whole ROI the zone (old behaviour).</p>
 
 <h2 id="params">Processing settings</h2>
 <p>All parameters are stored in the day config (processing.yaml) and restored
@@ -112,14 +125,14 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
       over from the first without a pause (told apart by boat, helmet and vest
       colour). Attempts may overlap in time. Off — one shared attempt while
       anyone is on the spot (old behaviour).</td></tr>
-  <tr><td>Ignore those not on the spot</td><td>on</td><td>The scan learns
-      the typical size of an athlete in the hole and the band of the frame
-      where attempts happen. It skips anyone half as big (far behind the spot)
-      or three times as big (passing by the camera); athletes waiting in the
-      eddy above that band do not start an attempt. The filter learns during
-      the first ~15 attempt samples; what it learns is saved with the day's ROI
-      and reused by the next scan (re-learned if the ROI changes). Works in
-      both modes.</td></tr>
+  <tr><td>Ignore too small and too large</td><td>on</td><td>A safeguard:
+      the scan learns the typical size of an athlete in the entry zone and
+      skips anyone three times smaller (far behind the spot) or three times
+      larger (passing by the camera). The filter learns during the first ~15
+      attempt samples; what it learns is saved with the day's ROI and reused
+      by the next scan (re-learned if the ROI or the zone changes). Who is on
+      the spot and who is waiting in the eddy is decided by the
+      <a href="#roi">entry zone</a>. Works in both modes.</td></tr>
   <tr><td>OSNet samples/s per attempt</td><td>3</td><td>How many vest
       embeddings per real second are taken inside an attempt for attribution.
       More — better recognition, slower processing. 1–2 is enough in good

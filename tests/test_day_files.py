@@ -367,3 +367,16 @@ def test_registry_banks_cache_invalidated_on_save(tmp_path):
     # новый реестр с диска (новая сессия) читает то же
     again = AthleteAttribution(_AttrHost(tmp_path))
     assert list(again.registry_banks()) == ['Anna']
+
+
+def test_entry_zone_roundtrip_and_backward_compat(day_app, tmp_path):
+    """Зона входа хранится в roi.entry_zone; без неё (старые файлы) - None."""
+    write_cfg(tmp_path, {'roi': {'polygon': POLY}, 'roi_mode': 'polygon'})
+    day_app.load_processing_config()
+    assert day_app.entry_zone is None
+    zone = [[20.0, 60.0], [80.0, 60.0], [80.0, 90.0], [20.0, 90.0]]
+    day_app.entry_zone = zone
+    day_app.save_processing_config()
+    day_app.entry_zone = None
+    day_app.load_processing_config()
+    assert day_app.roi == POLY and day_app.entry_zone == zone

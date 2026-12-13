@@ -592,7 +592,8 @@ class ProcessingRunMixin:
                               start_file_index=start_file_index,
                               resume_pos=resume_pos,
                               learned=self._learned_seed(),
-                              learned_out=learned_out)
+                              learned_out=learned_out,
+                              entry_zone=getattr(self, 'entry_zone', None))
                 self._store_learned(learned_out)
             finally:
                 cut_q.put(None)
@@ -638,7 +639,8 @@ class ProcessingRunMixin:
                           scan_mode=True,
                           log_fn=self.log,
                           learned=self._learned_seed(),
-                          learned_out=learned_out)
+                          learned_out=learned_out,
+                          entry_zone=getattr(self, 'entry_zone', None))
             self._store_learned(learned_out)
             self.save_candidates()
             if self.processing:

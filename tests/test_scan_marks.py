@@ -65,7 +65,9 @@ def test_candidate_num(marks, cand, expected):
 
 
 def test_on_candidate_found_skips_overlap(marks):
-    """Пересекающийся с уже найденным интервал того же файла - дубль."""
+    """Без разделения по атлетам: пересекающийся с уже найденным интервал
+    того же файла - дубль."""
+    marks.processing_params = {'split_athletes': 0.0}
     marks.on_candidate_found(_attempt('/v/a.MTS', 10.0, 20.0, thumb_t=12.0))
     marks.on_candidate_found(_attempt('/v/a.MTS', 15.0, 25.0))   # дубль
     marks.on_candidate_found(_attempt('/v/b.MTS', 15.0, 25.0))   # другой файл
@@ -75,6 +77,18 @@ def test_on_candidate_found_skips_overlap(marks):
     # стоп-кадр - на thumb_t сканера, иначе на начале попытки
     assert [s[2] for s in marks.stills] == [12.0, 15.0, 20.0]
     assert marks.need_update_attempts
+
+
+def test_on_candidate_found_keeps_second_athlete(marks):
+    """С разделением по атлетам попытки разных атлетов пересекаются:
+    дубль - только почти совпадающая зона (повторный скан)."""
+    marks.processing_params = {'split_athletes': 1.0}
+    marks.on_candidate_found(_attempt('/v/a.MTS', 10.0, 50.0))   # атлет A
+    marks.on_candidate_found(_attempt('/v/a.MTS', 40.0, 90.0))   # B зашёл, A ушёл
+    marks.on_candidate_found(_attempt('/v/a.MTS', 20.0, 30.0))   # B заходил внутри A
+    marks.on_candidate_found(_attempt('/v/a.MTS', 11.0, 49.0))   # пересканирование A
+    assert [(c['start'], c['end']) for c in marks.candidates] == \
+        [(10.0, 50.0), (40.0, 90.0), (20.0, 30.0)]
 
 
 def test_candidates_yaml_roundtrip(marks):

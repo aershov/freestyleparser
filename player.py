@@ -91,6 +91,7 @@ class VideoPreviewPopup:
         # фактическая частота потока: метаданные mp4-клипов из 50i-источников
         # заявляют 50 к/с, а декодер выдаёт 25 - иначе плеер играет x2
         fps = self._measure_stream_fps(fps)
+        self._cap_path, self._cap_fps = video_path, fps
         # реальная скорость контента = fps * factor кадров/с; показываем
         # максимум 25 к/с, остальные кадры проматываем grab() - та же
         # скорость движения при меньшей нагрузке на декод
@@ -530,16 +531,24 @@ class VideoPreviewPopup:
             except Exception:
                 pass
             self._after_id = None
-        try:
-            self.cap.release()
-        except Exception:
-            pass
-        self.cap = open_capture_seekable(video_path)
-        if not self.cap.isOpened():
-            self.close()
-            return
-        fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
-        fps = self._measure_stream_fps(fps)
+        same = (getattr(self, '_cap_path', None) == video_path
+                and getattr(self, '_cap_fps', None) and self.cap.isOpened())
+        if same:
+            # тот же исходник (разметки одного файла подряд) - не открываем
+            # заново, только seek ниже
+            fps = self._cap_fps
+        else:
+            try:
+                self.cap.release()
+            except Exception:
+                pass
+            self.cap = open_capture_seekable(video_path)
+            if not self.cap.isOpened():
+                self.close()
+                return
+            fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+            fps = self._measure_stream_fps(fps)
+            self._cap_path, self._cap_fps = video_path, fps
         self.base_rate = fps * self.factor
         self.disp_fps = min(self.base_rate, 25.0)
         self.frame_delay = 1000.0 / max(1.0, self.disp_fps)

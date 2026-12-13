@@ -51,7 +51,8 @@ chmod +x FreestyleParser-linux-x64-*
 
 1. **Pick a day folder and the videos.** Click 📅 to choose where clips will be saved, then **Select files** and pick the videos right on the memory card.
    <!-- ![Files selected from the memory card](docs/img/01-files.png) -->
-2. **Outline the region of interest.** Mark a rectangle or a polygon around the spot where the tricks happen (double-click finishes a polygon). Only this zone is watched.
+2. **Outline the region of interest.** Mark a rectangle or a polygon around the spot where the tricks happen (double-click finishes a polygon). Only this zone is watched. Draw it with a margin — everywhere the athlete and boat can be during an attempt, head and loops included.
+   Optional: the «Entry zone» button draws a second (green) outline around the hole/foam itself, where the boat is while riding — with a margin below, without the eddy. Then only an athlete who drops into the hole opens an attempt; those waiting in the eddy or paddling past do not. With several athletes on the spot each gets their own attempt («Separate attempt for each athlete» checkbox). See the help, section «Region of interest».
    <br><img src="docs/img/region-of-interest.jpg" alt="Region of interest drawn on a frame" width="420">
 3. **Press Process.** The app scans keyframes only, so it is fast even from a slow card. Progress and time left are shown under the bar.
    <br><img src="docs/img/processing-settings.jpg" alt="Processing settings" width="420">

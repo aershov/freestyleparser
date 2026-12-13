@@ -25,7 +25,28 @@ DEFAULT_PROCESSING_PARAMS = {
     'reid_embed_rate': 3.0,        # OSNet-эмбеддинги внутри попытки, шт/сек реала (5 = каждый сэмпл)
     'precise_left_margin': 3.5,    # Насколько влево от кандидата искать точное начало, сек
     'precise_analysis_fps': 3.0,   # Частота анализа в точной стадии, сэмплов/сек реала (было 5)
+    'split_athletes': 1.0,         # 1 - отдельная попытка на каждого атлета, 0 - одна общая
+    'size_filter': 1.0,            # 1 - игнорировать слишком мелких/крупных (по типичному размеру)
 }
+
+
+# Попытки разных атлетов могут пересекаться по времени; дублем (повторный
+# скан той же области) считается только почти совпадающая зона
+DUPLICATE_ZONE_IOU = 0.7
+
+
+def zones_duplicate(a_start, a_end, b_start, b_end, split_athletes=True):
+    """Зона b - дубль уже найденной a (в одном исходнике)?
+    split_athletes=False - прежнее правило: любое пересечение.
+    Иначе - пересечение больше DUPLICATE_ZONE_IOU от объединения: попытка
+    второго атлета, частично или целиком лежащая внутри первой, не дубль."""
+    inter = min(a_end, b_end) - max(a_start, b_start)
+    if inter <= 0:
+        return False
+    if not split_athletes:
+        return True
+    union = max(a_end, b_end) - min(a_start, b_start)
+    return union > 0 and inter / union > DUPLICATE_ZONE_IOU
 
 CAMERA_PATHS = [
     {
@@ -253,14 +274,38 @@ def open_capture(video_path, backend=None):
         return cap
 
 
+# какой бэкенд дал рабочий seek для файла: (путь, размер, mtime) -> backend
+# (None - дефолтный). Пробный seek на 90% длинного AVCHD у дефолтного
+# бэкенда идёт секунды (4 ГБ .mts - ~4 с) - без кэша это платилось на
+# каждом переходе плеера к следующей разметке этого файла.
+_SEEKABLE_BACKEND = {}
+
+
+def _file_sig(video_path):
+    try:
+        st = os.stat(video_path)
+        return (os.path.abspath(video_path), st.st_size, st.st_mtime)
+    except OSError:
+        return None
+
+
 def open_capture_seekable(video_path):
     """VideoCapture, в котором работает произвольный seek. Некоторые контейнеры
     (AVCHD .mts) OpenCV-FFMPEG не умеет искать по кадрам/времени (read у 98%
     длительности возвращает False) - плеер для последних попыток показывал
     пустой экран. Пробуем дефолтный бэкенд, при неудаче пробного seek -
-    перебираем платформенные (на macOS AVFOUNDATION ищет точно)."""
+    перебираем платформенные (на macOS AVFOUNDATION ищет точно).
+    Выбранный бэкенд запоминается для файла - повторное открытие без проб."""
+    sig = _file_sig(video_path)
+    if sig is not None and sig in _SEEKABLE_BACKEND:
+        cap = open_capture(video_path, _SEEKABLE_BACKEND[sig])
+        if cap.isOpened():
+            return cap
+        _SEEKABLE_BACKEND.pop(sig, None)
     cap = open_capture(video_path)
     if cap.isOpened() and _seek_probe_ok(cap):
+        if sig is not None:
+            _SEEKABLE_BACKEND[sig] = None
         return cap
     try:
         cap.release()
@@ -279,6 +324,8 @@ def open_capture_seekable(video_path):
         except Exception:
             continue
         if cap.isOpened() and _seek_probe_ok(cap):
+            if sig is not None:
+                _SEEKABLE_BACKEND[sig] = be
             return cap
         try:
             cap.release()

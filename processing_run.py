@@ -39,7 +39,7 @@ import numpy as np
 import yaml
 
 import i18n
-from utils import get_ffmpeg_path, get_ffprobe_path, has_audio_stream
+from utils import get_ffmpeg_path, get_ffprobe_path, has_audio_stream, zones_duplicate
 
 
 class _FileDone(namedtuple('_FileDone', 'file_index video_path')):
@@ -352,6 +352,7 @@ class ProcessingRunMixin:
             return
 
         self._sync_params_from_ui()
+        self.commit_pending_zone()
         # на случай, если папка по умолчанию, надо добавить проверку и делать это только если output_folder не exists
         self.save_processing_config()
         self.on_output_folder_changed()
@@ -523,9 +524,17 @@ class ProcessingRunMixin:
             # поток нарезает (remux ~1-3с на попытку) и коммитит точку
             # продолжения (см. _cut_attempt_now)
             cut_q = queue.Queue()
-            # дедуп перекрывающихся зон (как в ручном скане); при резюме
-            # закоммиченные попытки уже пропущены по pos - список чистый
+            # дедуп перекрывающихся зон (как в ручном скане). При резюме
+            # список заполняется из журнала: с отдельными попытками на
+            # каждого атлета точка продолжения может стоять в начале ещё
+            # идущей попытки другого атлета, и уже нарезанные попытки после
+            # неё найдутся повторно
+            split = bool(self.processing_params.get('split_athletes', 1.0))
             self._cut_dedup_seen = []
+            if state:
+                self._cut_dedup_seen = [
+                    (e.get('source'), float(e.get('start', 0)), float(e.get('end', 0)))
+                    for e in self._load_attempts_index() if e.get('source')]
             self._cut_dedup_lock = threading.Lock()
 
             def progress_hook(fi, fc, si, sc):
@@ -558,19 +567,22 @@ class ProcessingRunMixin:
                 # с уже нарезанной, - дубль области (паддинги смыкаются)
                 with self._cut_dedup_lock:
                     for (f, s, e) in self._cut_dedup_seen:
-                        if f == attempt.source_video and \
-                                max(s, attempt.start) < min(e, attempt.end):
+                        if f == os.path.basename(attempt.source_video) and \
+                                zones_duplicate(s, e, attempt.start, attempt.end,
+                                                split):
                             self.log(i18n.tr("Зона ({src} ~{start:.0f}с) пересекается "
                                              "с уже нарезанной - пропускаю",
                                              src=os.path.basename(attempt.source_video),
                                              start=attempt.start))
                             return True
                     self._cut_dedup_seen.append(
-                        (attempt.source_video, attempt.start, attempt.end))
+                        (os.path.basename(attempt.source_video),
+                         attempt.start, attempt.end))
                 cut_q.put(attempt)
                 return True  # остановка - через should_continue
 
             try:
+                learned_out = {}
                 process_video(files, self.roi, on_attempt, begin_number,
                               params=self.processing_params,
                               progress_callback=progress_hook,
@@ -579,7 +591,11 @@ class ProcessingRunMixin:
                               scan_mode=True,
                               log_fn=self.log,
                               start_file_index=start_file_index,
-                              resume_pos=resume_pos)
+                              resume_pos=resume_pos,
+                              learned=self._learned_seed(),
+                              learned_out=learned_out,
+                              entry_zone=getattr(self, 'entry_zone', None))
+                self._store_learned(learned_out)
             finally:
                 cut_q.put(None)
                 cutter.join(timeout=600)
@@ -615,13 +631,18 @@ class ProcessingRunMixin:
             if existing:
                 self.log(i18n.tr("Пересканирование: {n} существующих разметок сохраняются, "
                                  "новые добавляются без дублей", n=len(existing)))
+            learned_out = {}
             process_video(self.selected_files, self.roi, self.on_candidate_found,
                           1, params=self.processing_params,
                           progress_callback=self.on_processing_progress,
                           should_continue=lambda: self.processing,
                           slowmo_factor=self._active_slowmo_factor,
                           scan_mode=True,
-                          log_fn=self.log)
+                          log_fn=self.log,
+                          learned=self._learned_seed(),
+                          learned_out=learned_out,
+                          entry_zone=getattr(self, 'entry_zone', None))
+            self._store_learned(learned_out)
             self.save_candidates()
             if self.processing:
                 for f in self._available_sources():
@@ -1169,7 +1190,11 @@ class ProcessingRunMixin:
         if self._run_mode in ('auto', 'attempts'):
             fi = self._run_file_index(attempt.source_video)
             if fi is not None:
-                self._save_processing_state(self._run_mode, fi, float(attempt.end),
+                # resume_pos: попытка другого атлета ещё идёт - продолжать
+                # с её начала, а не с конца этой (см. splitter._MultiDetector)
+                pos = getattr(attempt, 'resume_pos', None)
+                pos = float(attempt.end) if pos is None else float(pos)
+                self._save_processing_state(self._run_mode, fi, pos,
                                             int(attempt.number))
             self._run_last_number = int(attempt.number)
         return True

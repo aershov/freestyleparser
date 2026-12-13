@@ -134,11 +134,20 @@ TAKEOVER_REL_SIZE = 0.5
 # атлета в открытой попытке не видно совсем (брызги, переворот - лодку
 # YOLO находит не сразу): попытка держится не меньше стольких секунд, а не
 # паузу; видно вне зоны (смыло в улово) - закрывается после паузы
-HOLD_UNSEEN_SEC = 3.0
+HOLD_UNSEEN_SEC = 4.0
+# виден вне зоны входа - держится так же (луп/переворот уносит лодку за
+# край нарисованной зоны, 00011 ~614 с), КРОМЕ случая, когда атлет вне зоны
+# почти стоит: сдвиг центра меньше STILL_SHIFT кадра за сэмпл STILL_SAMPLES
+# сэмплов подряд - сел в улово/ждёт, закрывается через обычную паузу.
+# Один сэмпл на месте - ещё нет: атлет замирает на краю перед заездом
+# (00011 ~339 с)
+STILL_SHIFT = 0.05
+STILL_SAMPLES = 2
 
 
 def hold_samples(min_pause, rate):
-    """Сколько сэмплов держать попытку, пока атлета не видно совсем."""
+    """Сколько сэмплов держать попытку, пока атлета не видно совсем или он
+    вне зоны и движется."""
     return max(1, max(min_pause, HOLD_UNSEEN_SEC) * rate)
 
 
@@ -313,6 +322,7 @@ class Track:
         self.away = 0
         self.seen_now = False     # юнит сопоставлен в этом сэмпле
         self.unseen = 0           # подряд сэмплов, где трек не видели вовсе
+        self.still = 0            # подряд сэмплов вне зоны почти на месте
         self.in_zone = False      # лодка в зоне входа (последнее наблюдение)
         self.prev_seen_t = None   # прошлый сэмпл, если трек в нём был виден
         self.last_seen_t = None
@@ -527,14 +537,16 @@ class MultiAthleteTracker:
                 tr.misses += 1
                 tr.seen_now = False
                 tr.unseen += 1
+                tr.still = 0
                 tr.in_zone = False
                 tr.prev_seen_t = None
                 tr.entry_t = None
             strong_in_zone = tr.seen_now and tr.misses == 0 and tr.in_zone
             tr.away = 0 if strong_in_zone else tr.away + 1
-            # виден вне зоны / слабо - пауза; не видно вовсе - дольше
+            # стоит вне зоны (улово) - пауза; не видно или движется вне
+            # зоны (луп, переворот за краем зоны) - дольше
             if tr.in_attempt and tr.away >= self.pause_samples \
-                    and (tr.seen_now or tr.away >= self.hold_samples):
+                    and (tr.still >= STILL_SAMPLES or tr.away >= self.hold_samples):
                 tr.in_attempt = False
                 # с зоной - последний сэмпл в зоне (а не момент закрытия)
                 tr.end_time = tr.last_zone_t if self.zone and tr.last_zone_t else t
@@ -554,6 +566,11 @@ class MultiAthleteTracker:
 
     def _observe(self, tr, t, u, crowd):
         box = u['box']
+        if not u.get('in_zone', True) and tr.last_box is not None \
+                and _center_dist(box, tr.last_box, None) < STILL_SHIFT:
+            tr.still += 1
+        else:
+            tr.still = 0
         tr.last_box = box
         tr.seen_now = True
         tr.unseen = 0

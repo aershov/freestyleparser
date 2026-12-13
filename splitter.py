@@ -573,6 +573,9 @@ class _Detector:
         self.pause_samples = max(1, self.min_pause * self.rate)  # float, как в оригинале
         # атлета не видно совсем (брызги, переворот) - попытка держится дольше
         self.hold_samples = multi_athlete.hold_samples(self.min_pause, self.rate)
+        # атлет вне зоны почти на месте (сел в улово) - подряд сэмплов
+        self.still = 0
+        self._prev_c = None
 
         self.in_attempt = False
         self.start_time = None
@@ -750,6 +753,21 @@ class _Detector:
                     best_person_box = box
                     self.person_conf = conf
 
+        # вне зоны почти на месте (улово) - закрывается через паузу, а не 4 с
+        if seen_any and best_box_in_frame is not None:
+            sb = best_box_in_frame.xyxy[0].cpu().numpy()
+            c = ((sb[0] + sb[2]) / 2.0 / small_frame.shape[1], (sb[1] + sb[3]) / 2.0 / frame_h)
+            if not zone_any and self._prev_c is not None and \
+                    ((c[0] - self._prev_c[0]) ** 2 + (c[1] - self._prev_c[1]) ** 2) ** 0.5 \
+                    < multi_athlete.STILL_SHIFT:
+                self.still += 1
+            else:
+                self.still = 0
+            self._prev_c = c
+        else:
+            self.still = 0
+            self._prev_c = None
+
         # Обновляем лучший bbox для превью и историю
         if best_box_in_frame is not None:
             best_box_np = best_box_in_frame.xyxy[0].cpu().numpy()
@@ -865,7 +883,8 @@ class _Detector:
             self.detection_window.append(0)
             self.frames_out_of_attempt += 1
             if self.in_attempt and self.frames_out_of_attempt >= self.pause_samples \
-                    and (seen_any or self.frames_out_of_attempt >= self.hold_samples):
+                    and (self.still >= multi_athlete.STILL_SAMPLES
+                         or self.frames_out_of_attempt >= self.hold_samples):
                 self.in_attempt = False
                 self.best_frame_confidence = 0
                 self.detection_window.clear()

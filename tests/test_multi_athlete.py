@@ -689,16 +689,22 @@ def test_flip_unseen_for_two_samples_keeps_attempt():
 
 
 def test_seen_out_of_zone_still_closes_after_pause():
-    """Смыло в улово и виден там - пауза прежняя, не 3 с."""
-    def tl(t):
-        if 5 <= t < 20:
-            return [(0.5, RIDER['y'], True)]
-        if 20 <= t < 22:
-            return [(0.5, 0.42, False)]
-        if 22 <= t < 30:
-            return [(0.5, RIDER['y'], True)]
-        return []
-    assert len(run_zone(tl, 40)) == 2
+    """Смыло в улово и стоит там (сэмплы подряд на месте) - закрытие через
+    обычную паузу, не через 4 с; конец - последний сэмпл в зоне. Вернулся
+    в зону - уже новая попытка."""
+    tr = M.MultiAthleteTracker(rate=1.0, min_pause=2.0, min_strength=0.3,
+                               window_size=2, zone=True)
+    out = []
+    for t in range(40):
+        if 5 <= t < 20 or 23 <= t < 30:
+            units = [_zunit(t, 0.5, RIDER['y'], True)]
+        elif 20 <= t < 23:
+            units = [_zunit(0, 0.5, 0.42, False)]   # стоит: без «болтанки»
+        else:
+            units = []
+        out += [(c.start_time, c.end_time) for c in tr.step(float(t), units)[0]]
+    out += [(c.start_time, c.end_time) for c in tr.finish(40.0)]
+    assert len(out) == 2 and out[0][1] == 19.0
 
 
 @pytest.mark.parametrize('split', [False, True])
@@ -800,3 +806,28 @@ def test_open_attempt_claims_boat_in_zone_first():
     boat['person_box'] = None
     tr.step(6.0, [boat])
     assert rider.seen_now and not other.seen_now
+
+
+def test_loop_below_zone_does_not_split_attempt():
+    """00011 ~614 с: на лупе лодку уносит ниже нарисованной зоны на 2
+    сэмпла, атлет движется - попытка одна (как при «не видно»)."""
+    def tl(t):
+        if 5 <= t < 20 or 22 <= t < 30:
+            return [(0.5, RIDER['y'], True)]
+        if t == 20:
+            return [(0.35, 0.69, False)]
+        if t == 21:
+            return [(0.45, 0.75, False)]
+        return []
+    assert run_zone(tl, 40) == [(5.0, 29.0)]
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_loop_below_zone_in_both_modes(splitter_mod, split):
+    """Зона не доходит до низа кадра; на лупе лодку 2 сэмпла видно ниже
+    зоны, атлет движется - попытка одна в обоих режимах."""
+    zone = [[0, 50], [100, 50], [100, 80], [0, 80]]
+    spans = [(2, 20, 100, 40, 150), (20, 21, 120, 40, 195), (21, 22, 140, 40, 195),
+             (22, 35, 100, 40, 150)]
+    got = _scan(splitter_mod, _scene(spans), split, size_filter=False, entry_zone=zone)
+    assert len(got) == 1

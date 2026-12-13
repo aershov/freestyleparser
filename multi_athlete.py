@@ -98,6 +98,13 @@ class SizeModel:
             return None
         return float(np.median(self.obs))
 
+    def seed(self, typical):
+        """Стартовое значение из прошлого скана (processing.yaml дня): фильтр
+        действует сразу, новые наблюдения постепенно его вытесняют."""
+        if typical and typical > 0:
+            for _ in range(SIZE_MIN_OBS):
+                self.obs.append(float(typical))
+
     def accepts(self, h):
         typ = self.typical()
         return typ is None or SIZE_MIN_REL * typ <= h <= SIZE_MAX_REL * typ
@@ -132,10 +139,26 @@ class BandModel:
             return None
         return float(np.quantile(self.obs, BAND_Q)) - BAND_MARGIN
 
+    def seed(self, top):
+        """Стартовое значение верха полосы из прошлого скана."""
+        if top is not None:
+            for _ in range(BAND_MIN_OBS):
+                self.obs.append(float(top) + BAND_MARGIN)
+
     def above(self, cy):
         """Выше полосы попыток (у задней кромки, в улове)?"""
         top = self.top()
         return top is not None and cy < top
+
+
+def export_learned(size_model, band_model):
+    """Выученное за скан -> dict для processing.yaml ({} - нечего хранить)."""
+    out = {}
+    if size_model is not None and size_model.typical() is not None:
+        out['size'] = round(size_model.typical(), 4)
+    if band_model is not None and band_model.top() is not None:
+        out['band_top'] = round(band_model.top(), 4)
+    return out
 
 
 def has_person(unit):

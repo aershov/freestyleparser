@@ -1098,7 +1098,8 @@ def probe_model_rate(budget_sec=4.0):
 def process_video(input_paths, roi, callback, begin_attempt_number=1, params=None,
                   progress_callback=None, should_continue=None, slowmo_factor=1,
                   scan_mode=False, model=None, restrict_range=None,
-                  log_fn=None, start_file_index=0, resume_pos=0.0):
+                  log_fn=None, start_file_index=0, resume_pos=0.0,
+                  learned=None, learned_out=None):
     """Обрабатывает видео и вырезает попытки.
 
     callback(attempt: AttemptInfo) вызывается после обнаружения каждой попытки;
@@ -1111,6 +1112,9 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     точечный seek) и пониженный порог params['scan_threshold'];
     попытки возвращаются как кандидаты (AttemptInfo.is_candidate=True), без точных границ.
     model - предзагруженная модель YOLO (переиспользуется между вызовами).
+    learned - {'size', 'band_top'} из прошлого скана дня (фильтр «не на
+    споте» действует с первого сэмпла); learned_out - dict, куда кладётся
+    выученное этим прогоном (после каждого файла).
     restrict_range - (start_real, end_real): анализировать только этот диапазон
     реального времени (для точной стадии ручного режима).
     Скан всегда идёт по ключевым кадрам (I-кадрам) стримингом: ffmpeg
@@ -1136,6 +1140,11 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     # фильтр слишком мелких/крупных: одна модель размера на весь прогон
     size_model = multi_athlete.SizeModel() if params.get('size_filter', 1.0) else None
     band_model = multi_athlete.BandModel() if params.get('size_filter', 1.0) else None
+    # learned - выученное прошлым сканом этого дня (размер, полоса) как
+    # стартовое значение; learned_out - сюда кладётся выученное этим
+    if learned and size_model is not None:
+        size_model.seed(learned.get('size'))
+        band_model.seed(learned.get('band_top'))
     if model is None:
         _log(i18n.tr("Загрузка нейросети YOLO (при первом запуске - до ~20с)..."))
         model = load_yolo_model()
@@ -1330,6 +1339,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                     _log(i18n.tr("  Полоса попыток: центр атлета ниже {y:.2f} высоты кадра "
                                  "(выше - улово/задняя кромка, {n} наблюдений)",
                                  y=band_model.top(), n=band_model.total))
+                if learned_out is not None:
+                    learned_out.update(multi_athlete.export_learned(size_model, band_model))
             cap.release()
         if result is False:
             _kf_prefetch_cleanup()

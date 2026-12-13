@@ -581,6 +581,7 @@ class ProcessingRunMixin:
                 return True  # остановка - через should_continue
 
             try:
+                learned_out = {}
                 process_video(files, self.roi, on_attempt, begin_number,
                               params=self.processing_params,
                               progress_callback=progress_hook,
@@ -589,7 +590,10 @@ class ProcessingRunMixin:
                               scan_mode=True,
                               log_fn=self.log,
                               start_file_index=start_file_index,
-                              resume_pos=resume_pos)
+                              resume_pos=resume_pos,
+                              learned=self._learned_seed(),
+                              learned_out=learned_out)
+                self._store_learned(learned_out)
             finally:
                 cut_q.put(None)
                 cutter.join(timeout=600)
@@ -625,13 +629,17 @@ class ProcessingRunMixin:
             if existing:
                 self.log(i18n.tr("Пересканирование: {n} существующих разметок сохраняются, "
                                  "новые добавляются без дублей", n=len(existing)))
+            learned_out = {}
             process_video(self.selected_files, self.roi, self.on_candidate_found,
                           1, params=self.processing_params,
                           progress_callback=self.on_processing_progress,
                           should_continue=lambda: self.processing,
                           slowmo_factor=self._active_slowmo_factor,
                           scan_mode=True,
-                          log_fn=self.log)
+                          log_fn=self.log,
+                          learned=self._learned_seed(),
+                          learned_out=learned_out)
+            self._store_learned(learned_out)
             self.save_candidates()
             if self.processing:
                 for f in self._available_sources():

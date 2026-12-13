@@ -683,6 +683,7 @@ class ProcessingBlocksMixin:
 
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""
+        self.learned = None  # выученное сканом - своё у каждого дня
         if os.path.exists(self.processing_config_file):
             with open(self.processing_config_file, "r", encoding="utf-8") as f:
                 config = yaml.safe_load(f) or {}
@@ -769,6 +770,9 @@ class ProcessingBlocksMixin:
                                 self.strategy_var.set(self._strategy_display(strategy))
                                 self._update_strategy_hint()
 
+                    # выученное прошлым сканом (размер атлета, полоса попыток)
+                    self.learned = config['processing-config'].get('learned')
+
                     # Восстанавливаем выбранные файлы этого дня
                     # (с сортировкой - в yaml мог остаться непредсказуемый порядок)
                     files = config['processing-config'].get('selected_files') or []
@@ -811,11 +815,48 @@ class ProcessingBlocksMixin:
                 }
         else:
             config['processing-config']['roi'] = None
-        
+        if getattr(self, 'learned', None):
+            config['processing-config']['learned'] = self.learned
+
         os.makedirs(os.path.dirname(self.processing_config_file), exist_ok=True)
         with open(self.processing_config_file, "w", encoding="utf-8") as f:
             yaml.dump(config, f, allow_unicode=True)
 
+
+    # === Выученное сканом: размер атлета и полоса попыток ===
+
+    def _roi_key(self):
+        """ROI в виде, сравнимом с сохранённым в learned (списки чисел)."""
+        if not self.roi:
+            return None
+        return [list(p) if isinstance(p, (list, tuple)) else p for p in self.roi]
+
+    def _learned_seed(self):
+        """Выученное прошлым сканом - стартовое значение фильтра «не на
+        споте»; None, если его нет или ROI с тех пор изменился."""
+        learned = getattr(self, 'learned', None)
+        if not learned or learned.get('roi_mode') != self.roi_mode \
+                or learned.get('roi') != self._roi_key():
+            return None
+        return learned
+
+    def _store_learned(self, out):
+        """Сохраняет выученное сканом в processing.yaml дня (только секцию
+        learned - из рабочего потока, без чтения виджетов)."""
+        if not out:
+            return
+        self.learned = dict(out, roi_mode=self.roi_mode, roi=self._roi_key())
+        path = self.processing_config_file
+        try:
+            config = {}
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    config = yaml.safe_load(f) or {}
+            config.setdefault('processing-config', {})['learned'] = self.learned
+            with open(path, "w", encoding="utf-8") as f:
+                yaml.dump(config, f, allow_unicode=True)
+        except (OSError, yaml.YAMLError) as e:
+            self.log(i18n.tr("Не удалось сохранить выученные параметры скана: {err}", err=e))
 
     # === Редактор области интереса (канва кадра) ===
 

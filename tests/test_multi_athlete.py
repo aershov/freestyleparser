@@ -516,3 +516,70 @@ def test_single_mode_size_filter_keeps_fragments_of_accepted_athlete(splitter_mo
     allowed, _units = det._spot_filter(res, 400, 200)
     assert id(person) in allowed and id(paddle) in allowed
     assert id(far) not in allowed
+
+
+def test_learned_seed_and_export():
+    sm, bm = M.SizeModel(), M.BandModel()
+    assert M.export_learned(sm, bm) == {}
+    sm.seed(0.22)
+    bm.seed(0.33)
+    assert sm.typical() == pytest.approx(0.22)   # действует сразу
+    assert bm.top() == pytest.approx(0.33)
+    assert bm.above(0.25) and not bm.above(0.4)
+    assert M.export_learned(sm, bm) == {'size': 0.22, 'band_top': 0.33}
+
+
+def test_process_video_seeds_and_reports_learned(splitter_mod, monkeypatch):
+    """process_video: learned - стартовое значение моделей, learned_out -
+    выученное (без файлов: пустой прогон отдаёт стартовые значения)."""
+    seen = {}
+
+    class Det:
+        attempt_number = 1
+
+        def __init__(self, *a, size_model=None, band_model=None, **k):
+            seen['size'] = size_model.typical()
+            seen['band'] = band_model.top()
+
+        def process_sample(self, *_a):
+            return None
+
+        def finish(self):
+            return None
+
+    import types
+    monkeypatch.setattr(splitter_mod, '_Detector', Det)
+    monkeypatch.setattr(splitter_mod, '_MultiDetector', Det)
+    monkeypatch.setattr(splitter_mod.os.path, 'exists', lambda p: True)
+    monkeypatch.setattr(splitter_mod, 'open_capture', lambda p: types.SimpleNamespace(
+        isOpened=lambda: True, get=lambda k: 25.0, release=lambda: None))
+    monkeypatch.setattr(splitter_mod, '_seek_sample_iter',
+                        lambda *a, **k: iter([(0.0, None, 0, 1)]))
+    out = {}
+    splitter_mod.process_video(['/v/a.MTS'], None, lambda a: True, 1, model=object(),
+                               scan_mode=True, log_fn=lambda *a: None,
+                               learned={'size': 0.2, 'band_top': 0.3}, learned_out=out)
+    assert seen == {'size': pytest.approx(0.2), 'band': pytest.approx(0.3)}
+    assert out == {'size': 0.2, 'band_top': 0.3}
+
+
+def test_learned_saved_with_roi_and_reset_on_roi_change(tmp_path):
+    """processing.yaml дня: learned сохраняется секцией рядом с roi (прочие
+    поля не трогаются) и не используется, если ROI изменился."""
+    import yaml
+    from types import SimpleNamespace
+
+    from processing_ui import ProcessingBlocksMixin as P
+    cfg = tmp_path / 'processing.yaml'
+    cfg.write_text(yaml.dump({'processing-config': {'roi_mode': 'polygon', 'x': 1}}))
+    app = SimpleNamespace(roi=[(1.0, 2.0), (3.0, 4.0), (5.0, 1.0)], roi_mode='polygon',
+                          processing_config_file=str(cfg), log=lambda *a: None)
+    for name in ('_roi_key', '_learned_seed', '_store_learned'):
+        setattr(app, name, getattr(P, name).__get__(app))
+    assert app._learned_seed() is None
+    app._store_learned({'size': 0.2, 'band_top': 0.3})
+    saved = yaml.safe_load(cfg.read_text())['processing-config']
+    assert saved['x'] == 1 and saved['learned']['size'] == 0.2
+    assert app._learned_seed()['band_top'] == 0.3
+    app.roi = [(1.0, 2.0), (3.0, 4.0), (6.0, 1.0)]   # ROI поправили
+    assert app._learned_seed() is None

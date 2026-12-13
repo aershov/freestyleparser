@@ -327,3 +327,73 @@ def test_multi_detector_two_athletes(splitter_mod):
     assert a.resume_pos == b.start
     assert not hasattr(b, 'resume_pos')
     assert a.thumb_t is not None and b.thumb_t is not None
+
+
+# --- фильтр слишком мелких/крупных (size_filter), оба режима ---
+
+def test_size_model_learns_then_filters():
+    sm = M.SizeModel()
+    assert sm.accepts(0.01) and sm.accepts(0.99)  # ещё учится
+    for _ in range(M.SIZE_MIN_OBS):
+        sm.add(0.25)
+    assert sm.typical() == pytest.approx(0.25)
+    assert sm.accepts(0.2) and sm.accepts(0.45)
+    assert not sm.accepts(0.1)   # далеко за спотом
+    assert not sm.accepts(0.8)   # у камеры
+
+
+def _scene(spans):
+    """spans: [(t0, t1, x, h)] - движущиеся рамки высотой h пикселей
+    (кадр 200x400) -> расписание для _FakeYolo."""
+    schedule = []
+    for t in range(70):
+        k = (t * 7) % 5
+        boxes = []
+        for t0, t1, x, h in spans:
+            if t0 <= t < t1:
+                bx = x + 6 * k
+                boxes.append(((bx, 150 - h, bx + max(10, h // 2), 150),
+                              0.6 + 0.03 * k))
+        schedule.append(boxes)
+    return schedule
+
+
+def _scan(splitter_mod, schedule, split, size_filter):
+    from utils import DEFAULT_PROCESSING_PARAMS
+    got = []
+    cls = splitter_mod._MultiDetector if split else splitter_mod._Detector
+    det = cls(_FakeYolo(schedule), None, '/v/a.MTS', analysis_rate=1.0,
+              real_duration=70.0, params=dict(DEFAULT_PROCESSING_PARAMS),
+              min_strength=0.3, attempt_number=1,
+              callback=lambda a: got.append((a.start, a.end)) or True, scan_mode=True,
+              size_model=M.SizeModel() if size_filter else None)
+    img = np.full((200, 400, 3), 120, np.uint8)
+    for t in range(70):
+        assert det.process_sample(float(t), img) is not False
+    det.finish()
+    return got
+
+
+# A крупный (40 px = 0.2 кадра) 2..30; потом мелкие за спотом (8 px)
+# 36..50; потом проходящий у камеры (150 px) 55..62
+FAR_NEAR = [(2, 30, 100, 40), (36, 50, 250, 8), (55, 62, 150, 150)]
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_size_filter_drops_far_and_near(splitter_mod, split):
+    got = _scan(splitter_mod, _scene(FAR_NEAR), split, size_filter=True)
+    assert len(got) == 1 and got[0][0] <= 4
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_size_filter_off_keeps_everyone(splitter_mod, split):
+    got = _scan(splitter_mod, _scene(FAR_NEAR), split, size_filter=False)
+    assert len(got) == 3
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_size_filter_does_not_block_before_learning(splitter_mod, split):
+    """Первым на споте мелкий атлет - фильтр ещё не знает размер, попытка
+    есть."""
+    got = _scan(splitter_mod, _scene([(2, 20, 250, 8)]), split, size_filter=True)
+    assert len(got) == 1

@@ -245,12 +245,26 @@ class ProcessingBlocksMixin:
         self.check_split_athletes.grid(row=3 + (adv_i + 1) // 2, column=0,
                                        columnspan=4, sticky='w', pady=1)
         self._advanced_param_widgets.append(self.check_split_athletes)
+        self.size_filter_var = tk.BooleanVar(
+            value=bool(self.processing_params.get('size_filter', 1.0)))
+        self.check_size_filter = tk.Checkbutton(
+            self.params_grid, text=i18n.tr("Игнорировать слишком мелких и крупных"),
+            variable=self.size_filter_var)
+        self.check_size_filter.grid(row=4 + (adv_i + 1) // 2, column=0,
+                                    columnspan=4, sticky='w', pady=1)
+        self._advanced_param_widgets.append(self.check_size_filter)
         self._attach_tooltip(
             self.check_split_athletes,
             i18n.tr("Если на споте несколько атлетов (второй зашёл, пока\n"
                     "первый катается, или сменил его без паузы), у каждого\n"
                     "своя попытка; попытки могут пересекаться по времени.\n"
                     "Выключено - одна общая попытка, пока на споте кто-то есть."))
+        self._attach_tooltip(
+            self.check_size_filter,
+            i18n.tr("Скан запоминает типичный размер атлета в бочке и\n"
+                    "пропускает тех, кто вдвое меньше (далеко за спотом,\n"
+                    "в улове) или втрое больше (проходит у камеры).\n"
+                    "Первые ~15 сэмплов попыток фильтр только учится."))
 
         # --- Слоумо: чекбокс + коэффициент, справа - «Дополнительно» ---
         slowmo_box = tk.Frame(self.params_grid)
@@ -648,6 +662,9 @@ class ProcessingBlocksMixin:
         if getattr(self, 'split_athletes_var', None) is not None:
             self.processing_params['split_athletes'] = \
                 1.0 if self.split_athletes_var.get() else 0.0
+        if getattr(self, 'size_filter_var', None) is not None:
+            self.processing_params['size_filter'] = \
+                1.0 if self.size_filter_var.get() else 0.0
 
     def _sync_ui_from_params(self):
         """Обновляет UI из processing_params"""
@@ -659,6 +676,8 @@ class ProcessingBlocksMixin:
         if getattr(self, 'split_athletes_var', None) is not None:
             self.split_athletes_var.set(
                 bool(self.processing_params.get('split_athletes', 1.0)))
+        if getattr(self, 'size_filter_var', None) is not None:
+            self.size_filter_var.set(bool(self.processing_params.get('size_filter', 1.0)))
 
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""

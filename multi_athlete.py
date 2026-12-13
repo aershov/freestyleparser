@@ -63,6 +63,40 @@ ACTIVE_MAX_DY = 0.2
 SIZE_WINDOW = 3
 
 
+# --- фильтр слишком мелких/крупных (параметр size_filter, оба режима) ---
+# Типичный размер атлета - медиана высот рамок внутри открытых попыток по
+# последним SIZE_HISTORY наблюдениям (общая на весь прогон дня: камера та
+# же). Пока наблюдений меньше SIZE_MIN_OBS, фильтр не действует. Рамка ниже
+# SIZE_MIN_REL или выше SIZE_MAX_REL от типичной отбрасывается до трекинга:
+# дальние за спотом (попали в ROI из-за ракурса) и проходящие у камеры.
+SIZE_MIN_OBS = 15
+SIZE_HISTORY = 200
+SIZE_MIN_REL = 0.5
+SIZE_MAX_REL = 3.0
+
+
+class SizeModel:
+    """Типичная высота рамки атлета (доля высоты кадра анализа)."""
+
+    def __init__(self):
+        self.obs = deque(maxlen=SIZE_HISTORY)
+        self.total = 0
+
+    def add(self, h):
+        if h > 0:
+            self.obs.append(float(h))
+            self.total += 1
+
+    def typical(self):
+        if len(self.obs) < SIZE_MIN_OBS:
+            return None
+        return float(np.median(self.obs))
+
+    def accepts(self, h):
+        typ = self.typical()
+        return typ is None or SIZE_MIN_REL * typ <= h <= SIZE_MAX_REL * typ
+
+
 def has_person(unit):
     """Юнит с человеком? Синтетические юниты без поля person_box - да."""
     return unit.get('person_box', True) is not None

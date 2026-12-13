@@ -569,6 +569,8 @@ class _Detector:
         self.min_pause = params['min_pause_duration']
         self.window_size = max(2, int(round(MIN_DETECTION_TIME * self.rate)))
         self.pause_samples = max(1, self.min_pause * self.rate)  # float, как в оригинале
+        # атлета не видно совсем (брызги, переворот) - попытка держится дольше
+        self.hold_samples = multi_athlete.hold_samples(self.min_pause, self.rate)
 
         self.in_attempt = False
         self.start_time = None
@@ -855,7 +857,8 @@ class _Detector:
         else:
             self.detection_window.append(0)
             self.frames_out_of_attempt += 1
-            if self.in_attempt and self.frames_out_of_attempt >= self.pause_samples:
+            if self.in_attempt and self.frames_out_of_attempt >= self.pause_samples \
+                    and (seen_any or self.frames_out_of_attempt >= self.hold_samples):
                 self.in_attempt = False
                 self.best_frame_confidence = 0
                 self.detection_window.clear()

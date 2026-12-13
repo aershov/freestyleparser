@@ -672,3 +672,39 @@ def test_jump_after_missed_sample_continues_track():
             return [(0.5 - 0.42, RIDER['y'], True)]
         return []
     assert len(run_zone(tl, 40)) == 1
+
+
+def test_flip_unseen_for_two_samples_keeps_attempt():
+    """Переворот (00011 ~708 с): 2 сэмпла атлета не видно совсем, потом
+    перевёрнутая лодка в зоне - попытка та же, конец - на лодке."""
+    def tl(t):
+        if 5 <= t < 20:
+            return [(0.5, RIDER['y'], True)]
+        if t in (20, 21):
+            return []
+        if t in (22, 23):
+            return [(0.5, RIDER['y'], True)]
+        return []
+    assert run_zone(tl, 40) == [(5.0, 23.0)]
+
+
+def test_seen_out_of_zone_still_closes_after_pause():
+    """Смыло в улово и виден там - пауза прежняя, не 3 с."""
+    def tl(t):
+        if 5 <= t < 20:
+            return [(0.5, RIDER['y'], True)]
+        if 20 <= t < 22:
+            return [(0.5, 0.42, False)]
+        if 22 <= t < 30:
+            return [(0.5, RIDER['y'], True)]
+        return []
+    assert len(run_zone(tl, 40)) == 2
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_unseen_hold_in_both_modes(splitter_mod, split):
+    """Атлета 2 с не видно совсем (брызги) - одна попытка в обоих режимах."""
+    zone = [[0, 50], [100, 50], [100, 100], [0, 100]]
+    spans = [(2, 20, 100, 40, 170), (22, 35, 100, 40, 170)]
+    got = _scan(splitter_mod, _scene(spans), split, size_filter=False, entry_zone=zone)
+    assert len(got) == 1

@@ -131,6 +131,15 @@ class SizeModel:
 # Трек открытой попытки не продолжает юнит вне зоны, который во столько раз
 # меньше трека (ждущий в улове подхватывает трек смытого атлета).
 TAKEOVER_REL_SIZE = 0.5
+# атлета в открытой попытке не видно совсем (брызги, переворот - лодку
+# YOLO находит не сразу): попытка держится не меньше стольких секунд, а не
+# паузу; видно вне зоны (смыло в улово) - закрывается после паузы
+HOLD_UNSEEN_SEC = 3.0
+
+
+def hold_samples(min_pause, rate):
+    """Сколько сэмплов держать попытку, пока атлета не видно совсем."""
+    return max(1, max(min_pause, HOLD_UNSEEN_SEC) * rate)
 
 
 def point_in_polygon(x, y, poly):
@@ -381,6 +390,7 @@ class MultiAthleteTracker:
         self.min_strength = min_strength
         self.window_size = window_size
         self.pause_samples = max(1, min_pause * rate)
+        self.hold_samples = hold_samples(min_pause, rate)
         self.tracks = []
         # последняя закрытая попытка: новый старт того же (по цвету) атлета
         # раньше min_pause после неё не допускается - как в одиночном режиме
@@ -506,7 +516,9 @@ class MultiAthleteTracker:
                 tr.entry_t = None
             strong_in_zone = tr.seen_now and tr.misses == 0 and tr.in_zone
             tr.away = 0 if strong_in_zone else tr.away + 1
-            if tr.in_attempt and tr.away >= self.pause_samples:
+            # виден вне зоны / слабо - пауза; не видно вовсе - дольше
+            if tr.in_attempt and tr.away >= self.pause_samples \
+                    and (tr.seen_now or tr.away >= self.hold_samples):
                 tr.in_attempt = False
                 # с зоной - последний сэмпл в зоне (а не момент закрытия)
                 tr.end_time = tr.last_zone_t if self.zone and tr.last_zone_t else t

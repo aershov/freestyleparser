@@ -735,3 +735,22 @@ def test_size_filter_keeps_fragment_next_to_open_attempt(splitter_mod, split):
     spans = [(2, 30, 100, 40, 170), (30, 40, 110, 8, 165), (50, 62, 300, 8, 165)]
     got = _scan(splitter_mod, _scene(spans), split, size_filter=True)
     assert len(got) == 1 and got[0][1] >= 38
+
+
+def test_min_duration_has_half_sample_slack(splitter_mod):
+    """Шаг 0.96 с: попытка 1.92 с при минимуме 2 с - это «2 сэмпла», не
+    выбрасывается; 0.96 с - выбрасывается."""
+    import numpy as np
+    from utils import DEFAULT_PROCESSING_PARAMS
+    params = dict(DEFAULT_PROCESSING_PARAMS, min_attempt_duration=2.0)
+    frame = np.zeros((10, 10, 3), np.uint8)
+    got = []
+
+    def fin(start, end, slack):
+        r, _n = splitter_mod._finalize_attempt(
+            1, start, end, 100.0, (0, 0, 5, 5), frame, frame, frame, frame,
+            '/v/a.MTS', lambda a: got.append(a) or True, params, scan_mode=True,
+            duration_slack=slack)
+        return r is not None
+    assert fin(10.0, 11.92, 0.48) and not fin(10.0, 11.92, 0.0)
+    assert not fin(10.0, 10.96, 0.48)

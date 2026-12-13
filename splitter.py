@@ -130,10 +130,12 @@ def load_yolo_model():
 def _finalize_attempt(attempt_number, start_time, end_time, real_duration,
                       person_bbox, base_frame, best_frame, person_frame,
                       fallback_frame, video_file, callback, params, scan_mode=False,
-                      thumb_t=None, thumb_frame=None):
+                      thumb_t=None, thumb_frame=None, duration_slack=0.0):
     """Создаёт попытку и вызывает callback. Возвращает (attempt, attempt_number) или (None, attempt_number) или (False, attempt_number) для стопа.
     scan_mode: границы отдаются «сырыми» (без паддинга) - его добавляет
-    сохраняющий код (ручная нарезка / автосохранение) единообразно."""
+    сохраняющий код (ручная нарезка / автосохранение) единообразно.
+    duration_slack - запас к мин. длине: границы стоят на сэмплах, длина
+    квантуется шагом (1.92 с при шаге 0.96 - это «2 с»)."""
     if scan_mode:
         # единая конвенция скан-режимов: детектор отдаёт сырые границы,
         # паддинг из params добавляет код сохранения один раз
@@ -152,7 +154,7 @@ def _finalize_attempt(attempt_number, start_time, end_time, real_duration,
         return None, attempt_number
 
     duration = end1 - start1
-    if duration < min_duration:
+    if duration + duration_slack < min_duration:
         _log(i18n.tr("  [SKIP] {word} #{n}: duration {dur:.2f}s < {min}s",
                            word=_skip_word, n=attempt_number, dur=duration, min=min_duration))
         return None, attempt_number
@@ -887,7 +889,8 @@ class _Detector:
             self.person_bbox, self.base_frame, self.best_frame, self.person_frame,
             self.fallback_frame, self.video_file, self.callback, self.params,
             scan_mode=self.scan_mode,
-            thumb_t=self.thumb_t, thumb_frame=self.thumb_frame)
+            thumb_t=self.thumb_t, thumb_frame=self.thumb_frame,
+            duration_slack=0.5 / self.rate)
         if result is not None:
             self.best_frame = None
             self.base_frame = None
@@ -1014,7 +1017,8 @@ class _MultiDetector(_Detector):
             tr.person_bbox, self.base_frame, tr.best_frame, tr.person_frame,
             self.fallback_frame, self.video_file, callback, self.params,
             scan_mode=self.scan_mode,
-            thumb_t=tr.thumb_t, thumb_frame=tr.thumb_frame)
+            thumb_t=tr.thumb_t, thumb_frame=tr.thumb_frame,
+            duration_slack=0.5 / self.rate)
         if result is not None and not self.tracker.open_tracks():
             self.base_frame = None
         return result

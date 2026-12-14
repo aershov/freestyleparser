@@ -29,6 +29,12 @@ SAMPLE_WIDTH = 600       # как в скане (YOLO_MAX_WIDTH)
 DET_CONF = 0.4           # как YOLO_CONFIDENCE_THRESHOLD
 TARGET_CLASSES = ('person', 'boat', 'surfboard')
 BOAT_DIM = 18
+# Цвет лодки «без воды» (boat2): 36 бинов hue по пикселям рамки лодки,
+# насыщенным и не похожим на воду/пену вокруг лодки, + доля таких
+# пикселей. Надёжный (однотонная лодка, не сливается с водой) цвет -
+# вето/бонус в похожести (athlete_groups).
+BOAT2_BINS = 36
+BOAT2_DIM = BOAT2_BINS + 1
 
 
 # === ROI ===
@@ -111,6 +117,8 @@ class _TrackAccumulator:
         self.helmet = av2.Bank()
         self.reid = av2.Bank()
         self.boat_bins = np.zeros(BOAT_DIM)
+        self.boat2 = np.zeros(BOAT2_BINS)
+        self.boat2_kf = []
         self.last_embed_t = None
         self.obs = []                 # [(t, нормированная рамка)]
 
@@ -155,9 +163,60 @@ class _TrackAccumulator:
             dd = np.hypot(pcx - (bx1 + bx2) / 2, pcy - (by1 + by2) / 2)
             q = np.sqrt((bx2 - bx1) * (by2 - by1)) * (0.3 + sat) / (1 + dd / 200)
             if best is None or q > best[0]:
-                best = (q, bins)
+                best = (q, bins, (bx1, by1, bx2, by2))
         if best is not None:
             self.boat_bins += best[1] * best[0]
+            sig = boat_signature(frame, best[2], person_box)
+            if sig is not None:
+                self.boat2 += sig[0] * sig[1]
+                self.boat2_kf.append(sig[1])
+
+    def boat2_vector(self):
+        """-> вектор BOAT2_DIM (нормированная гистограмма + средняя доля
+        «чистых» пикселей) или None."""
+        if not self.boat2_kf or self.boat2.sum() <= 0:
+            return None
+        return np.concatenate([self.boat2 / self.boat2.sum(),
+                               [float(np.mean(self.boat2_kf))]])
+
+
+def boat_signature(frame, boat_box, person_box=None):
+    """Цвет лодки без воды на одном кадре: пиксели рамки лодки (без
+    рамки человека), насыщенные и светлые, чья пара hue/saturation
+    заметно чаще в лодке, чем в кольце вокруг неё (вода, пена, брызги).
+    -> (гистограмма BOAT2_BINS по hue, доля таких пикселей) или None."""
+    import cv2
+    fh, fw = frame.shape[:2]
+    x1, y1, x2, y2 = [int(round(v)) for v in boat_box]
+    x1, y1, x2, y2 = max(0, x1), max(0, y1), min(fw, x2), min(fh, y2)
+    w, h = x2 - x1, y2 - y1
+    if w < 4 or h < 4:
+        return None
+    rx1, ry1 = max(0, x1 - w // 2), max(0, y1 - h // 2)
+    rx2, ry2 = min(fw, x2 + w // 2), min(fh, y2 + h // 2)
+    hsv = cv2.cvtColor(frame[ry1:ry2, rx1:rx2], cv2.COLOR_BGR2HSV)
+    inner = np.zeros(hsv.shape[:2], bool)
+    inner[y1 - ry1:y2 - ry1, x1 - rx1:x2 - rx1] = True
+    ring = ~inner
+    if person_box is not None:
+        px1, py1, px2, py2 = [int(round(v)) for v in person_box]
+        pm = np.zeros_like(inner)
+        pm[max(0, py1 - ry1):max(0, py2 - ry1), max(0, px1 - rx1):max(0, px2 - rx1)] = True
+        inner &= ~pm
+        ring &= ~pm
+    H, S, V = (hsv[..., i].astype(int) for i in range(3))
+    hs = (H // 10) * 4 + np.minimum(S // 64, 3)
+    n_in = int(inner.sum())
+    if n_in < 50 or ring.sum() < 50:
+        return None
+    boat_d = np.bincount(hs[inner], minlength=72) / n_in
+    water_d = np.bincount(hs[ring], minlength=72) / max(int(ring.sum()), 1)
+    keep = inner & (S >= 70) & (V >= 50) & (boat_d[hs] > 2.0 * water_d[hs])
+    kf = float(keep.sum()) / n_in
+    if keep.sum() < 20:
+        return None
+    hist = np.bincount(H[keep] * BOAT2_BINS // 180, minlength=BOAT2_BINS).astype(float)
+    return hist / hist.sum(), kf
 
 
 class TrackZoneProfiler:
@@ -246,14 +305,16 @@ class TrackZoneProfiler:
 
     def result(self, start, end):
         acc = self.main_track(end - start)
-        vest = helmet = reid = boat = None
+        vest = helmet = reid = boat = boat2 = None
         if acc is not None:
+            boat2 = acc.boat2_vector()
             vest, helmet, reid = acc.vest.mean(), acc.helmet.mean(), acc.reid.mean()
             if acc.boat_bins.sum() > 0:
                 boat = acc.boat_bins / acc.boat_bins.sum()
         return {'start': start, 'end': end,
                 'thumb_t': self.thumb_t if self.thumb_t is not None else start,
                 'vest': vest, 'helmet': helmet, 'reid': reid, 'boat': boat,
+                'boat2': boat2,
                 'boat_top': int(np.argmax(boat)) if boat is not None else None,
                 'profile_version': PROFILE_VERSION}
 
@@ -343,4 +404,7 @@ def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
     if full is None:
         return None
     boat = r['boat'] if r['boat'] is not None else np.zeros(BOAT_DIM)
-    return {'vest': full, 'boat': boat, 'profile_version': PROFILE_VERSION}
+    out = {'vest': full, 'boat': boat, 'profile_version': PROFILE_VERSION}
+    if r.get('boat2') is not None:
+        out['boat2'] = r['boat2']
+    return out

@@ -350,6 +350,8 @@ class AthletesTilesMixin:
                     continue
                 store[name] = {'vest': prof['vest'], 'boat': prof['boat'],
                                'version': prof['profile_version']}
+                if prof.get('boat2') is not None:
+                    store[name]['boat2'] = prof['boat2']
                 if i % 10 == 9 or i == len(todo) - 1:
                     self._save_profile_store(store)
             self._save_profile_store(store)

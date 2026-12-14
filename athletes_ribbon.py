@@ -308,10 +308,20 @@ class AthletesRibbonMixin:
         near = card.get('nearest')
         other = (getattr(self, '_ribbon_by_id', None) or {}).get(near[0]) if near else None
         if other is not None:
-            tk.Label(frame, text=i18n.tr("≈ {name} · {pct:.0f}%",
-                                         name=self._ribbon_label_style(other)[0],
-                                         pct=near[1] * 100),
-                     fg=other.get('color') or '#777777', font=('Arial', 8)).pack()
+            near_lbl = tk.Label(frame, text=i18n.tr("≈ {name} · {pct:.0f}%",
+                                                    name=self._ribbon_label_style(other)[0],
+                                                    pct=near[1] * 100),
+                                fg=other.get('color') or '#777777', font=('Arial', 8))
+            near_lbl.pack()
+            # ближайшая группа уже с именем - объединить одним кликом
+            # (раздвоения одного атлета на несколько карточек)
+            if other.get('athlete') and other.get('level') == rm.CONFIRMED \
+                    and card.get('athlete') != other['athlete']:
+                near_lbl.config(cursor='hand2', font=('Arial', 8, 'underline'))
+                near_lbl.bind('<Button-1>', lambda e, c=card, o=other:
+                              self._ribbon_assign(c, o['athlete'], o['name']))
+                self._attach_tooltip(near_lbl, i18n.tr(
+                    "Клик - это тоже {name}: объединить с этой группой", name=other['name']))
 
         name.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
         self._attach_tooltip(name, self._ribbon_tooltip(card))

@@ -21,6 +21,26 @@ def _versions_array(store, names):
     return np.array([str(store[n].get('version') or '') for n in names])
 
 
+def _boat2_array(store, names):
+    """Цвет лодки «без воды» (track_profile.boat_signature) для npz:
+    N x BOAT2_DIM, нули - нет (старый профиль)."""
+    from track_profile import BOAT2_DIM
+    out = np.zeros((len(names), BOAT2_DIM))
+    for i, n in enumerate(names):
+        b = store[n].get('boat2')
+        if b is not None and len(b) == BOAT2_DIM:
+            out[i] = b
+    return out
+
+
+def _read_boat2(d, i, profile):
+    """boat2 строки i из npz в профиль, если есть и не нулевой."""
+    if 'boat2' in getattr(d, 'files', ()):
+        row = d['boat2'][i]
+        if row.sum() > 0:
+            profile['boat2'] = row
+
+
 def _read_versions(d, n):
     """profile_version из npz; в файлах до track/v1 его нет - все ''.
     Профиль без версии считается старым (его стоит пересчитать по треку)."""
@@ -50,11 +70,14 @@ class AthleteAttribution:
         with np.load(store_file, allow_pickle=True) as d:
             names, vest, boat = d['names'], d['vest'], d['boat']
             versions = _read_versions(d, len(names))
+            boat2 = d['boat2'] if 'boat2' in d.files else None
         store = {}
         for i, n in enumerate(names):
             store[str(n)] = {'vest': vest[i], 'boat': boat[i]}
             if versions[i]:
                 store[str(n)]['version'] = versions[i]
+            if boat2 is not None and boat2[i].sum() > 0:
+                store[str(n)]['boat2'] = boat2[i]
         return store
 
     def save_profile_store(self, store):
@@ -64,7 +87,8 @@ class AthleteAttribution:
                  names=np.array(names),
                  vest=np.array([store[n]['vest'] for n in names]),
                  boat=np.array([store[n]['boat'] for n in names]),
-                 profile_version=_versions_array(store, names))
+                 profile_version=_versions_array(store, names),
+                 boat2=_boat2_array(store, names))
 
     # === Профили разметок скана до нарезки (candidate_profiles.npz) ===
 
@@ -93,6 +117,7 @@ class AthleteAttribution:
                         store[str(n)] = {'vest': d['vest'][i], 'boat': d['boat'][i]}
                         if versions[i]:
                             store[str(n)]['version'] = versions[i]
+                        _read_boat2(d, i, store[str(n)])
             except Exception as e:
                 self._app.log(f"Ошибка загрузки профилей разметок: {e}", logging.WARNING)
         self._cand_profiles = (f, store)
@@ -108,7 +133,8 @@ class AthleteAttribution:
                 np.savez(self.candidate_store_file(), names=np.array(names),
                          vest=np.array([store[n]['vest'] for n in names]),
                          boat=np.array([store[n]['boat'] for n in names]),
-                         profile_version=_versions_array(store, names))
+                         profile_version=_versions_array(store, names),
+                         boat2=_boat2_array(store, names))
             except Exception as e:
                 self._app.log(f"Ошибка сохранения профилей разметок: {e}", logging.ERROR)
 

@@ -186,3 +186,26 @@ def test_candidate_profiles_roundtrip(tmp_path):
     p = aa2.candidate_profile('/other/path/00011.MTS', 12.345)
     assert p is not None and p['version'] == 'track/v1'
     assert aa2.candidate_profile('/src/00011.MTS', 13.0) is None
+
+
+def test_boat2_roundtrip_both_stores(tmp_path):
+    """Цвет лодки «без воды» сохраняется в обоих npz; старые профили без
+    него читаются как раньше."""
+    from athlete_attribution import AthleteAttribution
+    from track_profile import BOAT2_DIM
+    aa = AthleteAttribution(_App(tmp_path))
+    v = np.ones(DIM) / np.sqrt(DIM)
+    b2 = np.zeros(BOAT2_DIM)
+    b2[0], b2[-1] = 1.0, 0.8
+    aa.set_candidate_profile('/src/a.MTS', 1.0, {'vest': v, 'boat': np.zeros(18),
+                                                 'version': 'track/v1', 'boat2': b2})
+    aa.set_candidate_profile('/src/a.MTS', 9.0, {'vest': v, 'boat': np.zeros(18),
+                                                 'version': 'track/v1'})
+    aa2 = AthleteAttribution(_App(tmp_path))
+    assert np.allclose(aa2.candidate_profile('/src/a.MTS', 1.0)['boat2'], b2)
+    assert 'boat2' not in aa2.candidate_profile('/src/a.MTS', 9.0)
+    aa2.save_profile_store({'0001.mp4': {'vest': v, 'boat': np.zeros(18),
+                                         'version': 'track/v1', 'boat2': b2},
+                            '0002.mp4': {'vest': v, 'boat': np.zeros(18)}})
+    store = aa2.load_profile_store()
+    assert np.allclose(store['0001.mp4']['boat2'], b2) and 'boat2' not in store['0002.mp4']

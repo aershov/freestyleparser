@@ -467,5 +467,6 @@
   "← Все разметки": "← All markups",
   "≈ группа {pct:.0f}%": "≈ group {pct:.0f}%",
   "✓ это {name}": "✓ this is {name}",
-  "✗ не он": "✗ not them"
+  "✗ не он": "✗ not them",
+  "Клик - это тоже {name}: объединить с этой группой": "Click: this is also {name} - merge with that group"
 }

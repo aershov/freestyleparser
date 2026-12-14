@@ -953,7 +953,10 @@ class _Detector:
         if full is None:
             return None
         boat = r['boat'] if r['boat'] is not None else np.zeros(_track_profile.BOAT_DIM)
-        return {'vest': full, 'boat': boat, 'version': r['profile_version']}
+        out = {'vest': full, 'boat': boat, 'version': r['profile_version']}
+        if r.get('boat2') is not None:
+            out['boat2'] = r['boat2']
+        return out
 
     def _finalize(self, start_time, end_time):
         """Финализирует попытку с учётом диапазона и длительности файла."""
@@ -1128,7 +1131,10 @@ class _MultiDetector(_Detector):
             return None
         boat = acc.boat_bins / acc.boat_bins.sum() if acc.boat_bins.sum() > 0 \
             else np.zeros(_track_profile.BOAT_DIM)
-        return {'vest': full, 'boat': boat, 'version': _track_profile.PROFILE_VERSION}
+        out = {'vest': full, 'boat': boat, 'version': _track_profile.PROFILE_VERSION}
+        if acc.boat2_vector() is not None:
+            out['boat2'] = acc.boat2_vector()
+        return out
 
     def _finalize_track(self, tr, end_time):
         end_limit = self.real_duration

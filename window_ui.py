@@ -24,6 +24,40 @@ from tkinter import messagebox, ttk
 import i18n
 
 
+def popup_position(wx, wy, ww, wh, pw, ph, sx, sy, sw, sh, side='below', gap=6):
+    """Место всплывающего окна размером (pw, ph) у виджета (wx, wy, ww,
+    wh) в видимой области экрана (sx, sy, sw, sh). side='right' - справа
+    от виджета, при нехватке места - слева; 'below' - под виджетом, при
+    нехватке места - над ним. В любом случае не за краем экрана. -> (x, y)."""
+    if side == 'right':
+        x = wx + ww + gap
+        if x + pw > sx + sw:
+            x = wx - gap - pw
+        y = wy - 40
+    else:
+        x = wx + 12
+        y = wy + wh + 4
+        if y + ph > sy + sh:
+            y = wy - gap - ph
+    x = max(sx, min(x, sx + sw - pw))
+    y = max(sy, min(y, sy + sh - ph))
+    return int(x), int(y)
+
+
+def place_popup(widget, tw, side='below'):
+    """Ставит уже заполненное всплывающее окно tw у виджета в видимой
+    области экрана (размер окна известен после update_idletasks)."""
+    tw.update_idletasks()
+    x, y = popup_position(
+        widget.winfo_rootx(), widget.winfo_rooty(), widget.winfo_width(),
+        widget.winfo_height(), tw.winfo_reqwidth(), tw.winfo_reqheight(),
+        widget.winfo_vrootx(), widget.winfo_vrooty(),
+        widget.winfo_vrootwidth() or widget.winfo_screenwidth(),
+        widget.winfo_vrootheight() or widget.winfo_screenheight(), side)
+    tw.wm_geometry(f"+{x}+{y}")
+    tw.deiconify()
+
+
 class WindowUiMixin:
     """Сворачивание панелей, справка, логи, подсказки, колесо мыши
     (см. docstring модуля)."""
@@ -174,10 +208,10 @@ class WindowUiMixin:
             shown = i18n.tr(text.key, **text.args) if isinstance(text, i18n.TrStr) else text
             tw = tk.Toplevel(widget)
             tw.wm_overrideredirect(True)
-            tw.wm_geometry(f"+{widget.winfo_rootx() + 12}+"
-                           f"{widget.winfo_rooty() + widget.winfo_height() + 4}")
+            tw.withdraw()
             tk.Label(tw, text=shown, bg="#ffffe0", relief="solid", borderwidth=1,
                      justify=tk.LEFT, font=('Arial', 9)).pack()
+            place_popup(widget, tw, 'below')
             tip['tw'] = tw
 
         def leave(_):

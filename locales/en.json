@@ -459,5 +459,14 @@
   "Эти попытки не похожи на остальные попытки атлета - возможно, другой человек.\nКлик - посмотреть и отделить.": "These attempts don't look like the athlete's other attempts - possibly another person.\nClick to review and separate.",
   "похожа на «{name}» на {pct:.0f}%": "looks like “{name}” at {pct:.0f}%",
   "…и ещё {n}": "…and {n} more",
-  "⚠ похоже, тут двое: {n}": "⚠ looks like two people: {n}"
+  "⚠ похоже, тут двое: {n}": "⚠ looks like two people: {n}",
+  "Разметка {key} убрана из группы «{name}»": "Markup {key} removed from group “{name}”",
+  "Убрать разметку из этой группы: подтверждение снимается,\nразметка становится отдельной карточкой.": "Remove this markup from the group: the confirmation is cleared,\nthe markup becomes a separate card.",
+  "Уверенно похожи на группу: {ok} из {n}.\nКлик по превью - показать разметки группы, сомнительные первыми.": "Confidently similar to the group: {ok} of {n}.\nClick the preview to show the group's markups, doubtful ones first.",
+  "Фильтр: {name}": "Filter: {name}",
+  "← Все разметки": "← All markups",
+  "≈ группа {pct:.0f}%": "≈ group {pct:.0f}%",
+  "✓ это {name}": "✓ this is {name}",
+  "✗ не он": "✗ not them",
+  "Клик - это тоже {name}: объединить с этой группой": "Click: this is also {name} - merge with that group"
 }

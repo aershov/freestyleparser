@@ -216,3 +216,20 @@ def test_old_profile_store_has_no_version(tmp_path):
 def test_weights():
     import athlete_groups as ag
     assert ag.W_BOAT == 0.15
+
+
+def test_boat_signature_ignores_water():
+    """Красная лодка на синей воде с белой пеной: цвет - красный, вода и
+    пена в рамке лодки не считаются."""
+    import cv2
+    frame = np.zeros((200, 300, 3), np.uint8)
+    frame[:] = (200, 120, 40)                       # синяя вода (BGR)
+    frame[150:200, :] = (240, 240, 240)              # пена
+    cv2.rectangle(frame, (110, 90), (190, 120), (20, 20, 220), -1)   # красная лодка
+    sig = tp.boat_signature(frame, (100, 80, 200, 130))
+    assert sig is not None
+    hist, kf = sig
+    top = int(np.argmax(hist))
+    assert top in (0, 1, tp.BOAT2_BINS - 1) and hist[top] > 0.8
+    assert 0.3 < kf < 0.7        # вода в рамке лодки отброшена
+    assert tp.boat_signature(frame, (0, 0, 2, 2)) is None

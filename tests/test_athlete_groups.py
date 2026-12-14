@@ -186,3 +186,56 @@ def test_candidate_profiles_roundtrip(tmp_path):
     p = aa2.candidate_profile('/other/path/00011.MTS', 12.345)
     assert p is not None and p['version'] == 'track/v1'
     assert aa2.candidate_profile('/src/00011.MTS', 13.0) is None
+
+
+def test_boat2_roundtrip_both_stores(tmp_path):
+    """Цвет лодки «без воды» сохраняется в обоих npz; старые профили без
+    него читаются как раньше."""
+    from athlete_attribution import AthleteAttribution
+    from track_profile import BOAT2_DIM
+    aa = AthleteAttribution(_App(tmp_path))
+    v = np.ones(DIM) / np.sqrt(DIM)
+    b2 = np.zeros(BOAT2_DIM)
+    b2[0], b2[-1] = 1.0, 0.8
+    aa.set_candidate_profile('/src/a.MTS', 1.0, {'vest': v, 'boat': np.zeros(18),
+                                                 'version': 'track/v1', 'boat2': b2})
+    aa.set_candidate_profile('/src/a.MTS', 9.0, {'vest': v, 'boat': np.zeros(18),
+                                                 'version': 'track/v1'})
+    aa2 = AthleteAttribution(_App(tmp_path))
+    assert np.allclose(aa2.candidate_profile('/src/a.MTS', 1.0)['boat2'], b2)
+    assert 'boat2' not in aa2.candidate_profile('/src/a.MTS', 9.0)
+    aa2.save_profile_store({'0001.mp4': {'vest': v, 'boat': np.zeros(18),
+                                         'version': 'track/v1', 'boat2': b2},
+                            '0002.mp4': {'vest': v, 'boat': np.zeros(18)}})
+    store = aa2.load_profile_store()
+    assert np.allclose(store['0001.mp4']['boat2'], b2) and 'boat2' not in store['0002.mp4']
+
+
+def _b2(bin_, kf=0.8):
+    b = np.zeros(37)
+    b[bin_], b[-1] = 1.0, kf
+    return b
+
+
+def test_boat2_rule_only_for_groups():
+    """Одинаковая одежда, разные надёжные цвета лодок - разные группы;
+    без цвета лодки - одна. Ненадёжный цвет не влияет."""
+    base = np.ones(DIM) / np.sqrt(DIM)
+    rng = np.random.default_rng(3)
+
+    def prof(b2=None):
+        v = base + 0.002 * rng.normal(size=DIM)
+        p = {'vest': v, 'boat': np.zeros(18), 'version': 'track/v1'}
+        if b2 is not None:
+            p['boat2'] = b2
+        return p
+    same = {'a': prof(), 'b': prof(), 'c': prof(), 'd': prof()}
+    assert len(ag.group_attempts(same, 0.8)) == 1
+    red_blue = {'a': prof(_b2(0)), 'b': prof(_b2(1)), 'c': prof(_b2(20)), 'd': prof(_b2(21))}
+    groups = ag.group_attempts(red_blue, 0.8)
+    assert sorted(sorted(g['members']) for g in groups) == [['a', 'b'], ['c', 'd']]
+    weak = {'a': prof(_b2(0, kf=0.05)), 'b': prof(_b2(20, kf=0.05)), 'c': prof()}
+    assert len(ag.group_attempts(weak, 0.8)) == 1
+    # похожесть для подсказок имён - без поправки
+    S = ag.sim_matrix(red_blue, ['a', 'c'])
+    assert S[0, 1] > 0.8

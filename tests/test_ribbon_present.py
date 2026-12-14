@@ -100,3 +100,37 @@ def test_crop_by_track_box_without_model(tmp_path):
     assert ac.make_crop(str(src), out, None, box=(0.4, 0.4, 0.5, 0.6))
     h, w = cv2.imread(out).shape[:2]
     assert abs(w / h - ac.CROP_ASPECT) < 0.05
+
+
+def test_popup_stays_on_screen():
+    from window_ui import popup_position
+    scr = (0, 0, 1920, 1080)
+    # карточка слева - превью справа от неё
+    assert popup_position(100, 300, 240, 180, 500, 450, *scr, side='right') == (346, 260)
+    # карточка у правого края - превью слева от неё
+    assert popup_position(1600, 300, 240, 180, 500, 450, *scr, side='right') == (1094, 260)
+    # у нижнего края - поднимается
+    assert popup_position(100, 900, 240, 180, 500, 450, *scr, side='right')[1] == 630
+    # подсказка под виджетом; у правого края - сдвиг влево, у нижнего - над ним
+    assert popup_position(100, 300, 80, 20, 200, 60, *scr) == (112, 324)
+    assert popup_position(1850, 300, 80, 20, 200, 60, *scr)[0] == 1720
+    assert popup_position(100, 1050, 80, 20, 200, 60, *scr)[1] == 984
+
+
+def test_affinity_order_and_confidence():
+    rng = np.random.default_rng(5)
+    base = rng.normal(size=64)
+    other = rng.normal(size=64)
+    boat = np.eye(18)[3]
+    prof = {}
+    for i in range(4):
+        v = base + 0.05 * rng.normal(size=64)
+        prof[f'a{i}'] = {'vest': v, 'boat': boat, 'version': 'track/v1'}
+    prof['x'] = {'vest': other, 'boat': boat, 'version': 'track/v1'}
+    card = _card('g', ['a0', 'a1', 'x', 'a2', 'a3'])
+    rm.card_affinity([card], prof)
+    assert rm.filter_order(card)[0] == 'x'           # чужая - первой
+    assert card['confidence'] == 4 / 5
+    single = _card('s', ['a0'])
+    rm.card_affinity([single], prof)
+    assert single['confidence'] is None and rm.filter_order(single) == ['a0']

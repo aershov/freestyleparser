@@ -26,6 +26,7 @@ import yaml
 from PIL import Image, ImageTk
 
 import i18n
+import ribbon_model as rm
 from player import VideoPreviewPopup
 from utils import zones_duplicate
 
@@ -425,16 +426,21 @@ class ScanMarksMixin:
             tk.Button(sep_frame, text="☐", width=3, bd=1,
                       command=lambda: self._select_all_pending(False)).pack(side=tk.LEFT, padx=2)
             self._make_cut_button(sep_frame)
-            crow, ccol = next_row + 1, 0
+            # плитки - в своём контейнере: в общей сетке панели широкий
+            # блок ленты (columnspan) заставлял Tk пересчитывать раскладку
+            # всех плиток разметок (секунды на 100+ разметок)
+            cont = tk.Frame(self.attempts_scrollable_frame)
+            cont.grid(row=next_row + 1, column=0, columnspan=max_cols, sticky='w')
+            crow, ccol = 0, 0
             for cand in pending:
-                frame = tk.Frame(self.attempts_scrollable_frame)
+                frame = tk.Frame(cont)
                 frame.grid(row=crow, column=ccol, padx=5, pady=5)
 
                 img_label = None
                 thumb = cand.get('thumbnail')
                 if thumb and os.path.exists(thumb):
                     try:
-                        photo = self._fit_photo(thumb, self.TILE_W, self.TILE_H)
+                        photo = self._thumb_photo(thumb)   # кэш: без повторного ресайза
                         img_label = tk.Label(frame, image=photo)
                         img_label.image = photo
                         img_label.pack()
@@ -485,10 +491,17 @@ class ScanMarksMixin:
 
                 self.candidate_vars[self._candidate_key(cand)] = var
 
+                # связка с карточкой ленты «Атлеты дня»: цвет группы + имя
+                mark = self.ribbon_mark(rm.cand_key(cand['file'], cand['start'])) \
+                    if hasattr(self, 'ribbon_mark') else None
+                if mark is not None:
+                    text, _fg, font, color = mark
+                    tk.Label(frame, text=f"■ {text}", fg=color, font=font).pack()
+
                 ccol += 1
                 if ccol >= max_cols:
                     ccol = 0
                     crow += 1
 
-            next_row = crow + 1
+            next_row = next_row + 2
         return pending, next_row

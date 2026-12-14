@@ -389,7 +389,6 @@
   "Ошибка ленты атлетов: {err}": "Athletes strip error: {err}",
   "Подтверждено": "Confirmed",
   "Похоже на группу «{name}» — {pct:.0f}%": "Looks like group \"{name}\" — {pct:.0f}%",
-  "Разметки, сгруппированные по атлетам. Галочка группы отмечает\nвсе её разметки для «Нарезать»; клик по подписи - назвать атлета.": "Marks grouped by athlete. A group checkbox selects all of its\nmarks for \"Cut\"; click the label to name the athlete.",
   "Сбросить": "Reset",
   "Узнавать атлетов": "Recognize athletes",
   "возможно, это {name}": "maybe {name}",
@@ -440,5 +439,12 @@
   "Новые люди: {n} групп — клик по подписи, чтобы назвать": "New people: {n} groups — click a label to name",
   "Новых людей: {n} групп — назовите их": "New people: {n} groups — name them",
   "Только новые": "New only",
-  "← К попыткам": "← Back to attempts"
+  "← К попыткам": "← Back to attempts",
+  "Одиночные разметки без уверенного имени: короткие или\nнечёткие попытки, которые не сложились в группу.": "Single markups without a confident name: short or\nunclear attempts that did not form a group.",
+  "Ошибка кропа атлета: {err}": "Athlete crop error: {err}",
+  "Разметки, сгруппированные по атлетам. Галочка группы отмечает\nвсе её разметки для «Нарезать»; клик по подписи - назвать атлета.\nНаведите на превью - крупно и другие попытки группы.": "Markups grouped by athlete. A group checkbox marks\nall its markups for “Cut”; click the label to name the athlete.\nHover the preview for a large view and other attempts of the group.",
+  "Снять все": "Clear all",
+  "≈ {name} · {pct:.0f}%": "≈ {name} · {pct:.0f}%",
+  "▴ Свернуть остальные ({n})": "▴ Collapse others ({n})",
+  "▾ Остальные ({n})": "▾ Others ({n})"
 }

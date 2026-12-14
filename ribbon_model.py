@@ -288,7 +288,74 @@ def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOA
     return cards
 
 
-def new_people_cards(cards):
-    """Группы без подтверждённых попыток и без кандидата в библиотеке -
-    новые люди, которых нужно назвать."""
-    return [c for c in cards if c['level'] == ag.LEVEL_NONE]
+def new_people_cards(cards, min_size=2):
+    """Группы (от min_size попыток) без подтверждённых попыток и без
+    кандидата в библиотеке - новые люди, которых нужно назвать
+    (одиночки - в «Остальных», collapse_rest)."""
+    return [c for c in cards if c['level'] == ag.LEVEL_NONE
+            and len(c['members']) >= min_size]
+
+
+# === Подача карточек: «Остальные», похожие группы, цвет группы ===
+
+# цвета групп (метка на карточке ленты и на плитке разметки)
+GROUP_COLORS = ('#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1',
+                '#6d4c41', '#c0ca33', '#d81b60', '#3949ab', '#00897b', '#f4511e',
+                '#5e35b1', '#7cb342', '#546e7a', '#fdd835')
+
+
+def collapse_rest(cards, min_size=2):
+    """Одиночки (меньше min_size попыток) без уверенного имени (none/hint)
+    сворачиваются в «Остальные»: на 25.08 при пороге 0.89 из 49 групп 29 -
+    одиночки (короткие/нечёткие разметки), реальных атлетов ~10-12.
+    -> (основные карточки, свёрнутые). Номера «Атлет N» - заново: сначала
+    основные, затем свёрнутые."""
+    main, rest = [], []
+    for c in cards:
+        small = len(c['members']) < min_size
+        if small and c['level'] in (ag.LEVEL_NONE, ag.LEVEL_HINT):
+            rest.append(c)
+        else:
+            main.append(c)
+    n = 0
+    for c in main + rest:
+        if c['level'] == ag.LEVEL_NONE:
+            n += 1
+            c['number'] = n
+    return main, rest
+
+
+def nearest_groups(cards, profiles, w_boat=ag.W_BOAT):
+    """Для каждой карточки - ближайшая другая карточка (средняя похожесть
+    попыток двух групп): card['nearest'] = (id другой карточки, похожесть)
+    или None. Чтобы быстро сверить, не один ли это атлет."""
+    keys = [m for c in cards for m in c['members'] if m in profiles]
+    if len(cards) < 2 or not keys:
+        for c in cards:
+            c['nearest'] = None
+        return cards
+    idx = {k: i for i, k in enumerate(keys)}
+    S = ag.sim_matrix(profiles, keys, w_boat)
+    rows = [[idx[m] for m in c['members'] if m in idx] for c in cards]
+    for i, c in enumerate(cards):
+        best = None
+        for j, d in enumerate(cards):
+            if i == j or not rows[i] or not rows[j]:
+                continue
+            s = float(S[np.ix_(rows[i], rows[j])].mean())
+            if best is None or s > best[1]:
+                best = (d['id'], round(s, 4))
+        c['nearest'] = best
+    return cards
+
+
+def assign_colors(cards):
+    """card['color'] по порядку карточек (палитра по кругу)."""
+    for i, c in enumerate(cards):
+        c['color'] = GROUP_COLORS[i % len(GROUP_COLORS)]
+    return cards
+
+
+def member_index(cards):
+    """{ключ разметки: карточка} - для метки на плитке разметки."""
+    return {m: c for c in cards for m in c['members']}

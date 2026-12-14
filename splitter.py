@@ -68,6 +68,9 @@ class AttemptInfo:
         # превью: момент и кадр, где атлет ближе всего к центру ROI
         self.thumb_t = thumb_t
         self.thumb_frame = thumb_frame
+        # профиль атлета по треку (track_profile) при athletes_enabled:
+        # {'vest', 'boat', 'version'} или None
+        self.profile = None
 
     def duration(self):
         return self.end - self.start
@@ -947,6 +950,10 @@ class _MultiDetector(_Detector):
             rate=self.rate, min_pause=self.min_pause,
             min_strength=self.min_strength, window_size=self.window_size,
             zone=bool(self.entry_zone))
+        # профили атлетов по трекам (athletes_enabled): process_video задаёт
+        # эмбеддер OSNet; None - профили не копятся (как раньше)
+        self.track_embedder = None
+        self._track_acc = {}
 
     def _units(self, small_frame, small_frame_original, results):
         fh, fw = small_frame.shape[:2]
@@ -996,6 +1003,8 @@ class _MultiDetector(_Detector):
                 self.base_frame = small_frame_original
         units = self._units(small_frame, small_frame_original, results)
         closed, events = self.tracker.step(current_sec, units)
+        if self.track_embedder is not None:
+            self._accumulate_track_profiles(current_sec, units, closed)
         if self.size_model is not None:
             for tr in self.tracker.open_tracks():
                 if tr.misses == 0 and tr.seen_now and tr.in_zone and tr.heights:
@@ -1023,6 +1032,42 @@ class _MultiDetector(_Detector):
                 result = r
         return result
 
+    def _accumulate_track_profiles(self, current_sec, units, closed):
+        """Признаки атлета каждого трека (жилет/шлем HSV, OSNet, лодка) -
+        профиль попытки по её треку (track_profile, версия track/v1).
+        Кадр детектора уже ограничен ROI - чужие вне ROI не видны."""
+        live = list(self.tracker.tracks) + list(closed)
+        rate = float(self.params.get('reid_embed_rate', 3.0) or 3.0)
+        for u in units:
+            pb = u.get('person_box_px')
+            frame = u.get('frame')
+            if pb is None or frame is None:
+                continue
+            tr = next((t for t in live if t.last_box is u['box']), None)
+            if tr is None:
+                continue
+            acc = self._track_acc.get(tr.id)
+            if acc is None:
+                import attempts_v2
+                acc = self._track_acc[tr.id] = _track_profile._TrackAccumulator(attempts_v2)
+            boats = [m['box'] for m in u.get('members', []) if m.get('cls') != 'person']
+            acc.add(current_sec, frame, pb, boats, self.track_embedder, 1.0 / rate)
+        alive = {t.id for t in live}
+        for k in [k for k in self._track_acc if k not in alive]:
+            del self._track_acc[k]
+
+    def _track_profile_of(self, tr):
+        acc = self._track_acc.pop(tr.id, None)
+        if acc is None:
+            return None
+        r = {'vest': acc.vest.mean(), 'reid': acc.reid.mean()}
+        full = _track_profile.full_vector(r)
+        if full is None:
+            return None
+        boat = acc.boat_bins / acc.boat_bins.sum() if acc.boat_bins.sum() > 0 \
+            else np.zeros(_track_profile.BOAT_DIM)
+        return {'vest': full, 'boat': boat, 'version': _track_profile.PROFILE_VERSION}
+
     def _finalize_track(self, tr, end_time):
         end_limit = self.real_duration
         if self.range_end is not None:
@@ -1037,6 +1082,12 @@ class _MultiDetector(_Detector):
 
             def callback(attempt, _cb=self.callback, _pos=resume_pos):
                 attempt.resume_pos = min(attempt.end, _pos)
+                return _cb(attempt)
+        if self.track_embedder is not None:
+            profile = self._track_profile_of(tr)
+
+            def callback(attempt, _cb=callback, _p=profile):
+                attempt.profile = _p
                 return _cb(attempt)
         result, self.attempt_number = _finalize_attempt(
             self.attempt_number, tr.start_time, end_time, end_limit,
@@ -1241,6 +1292,15 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     if model is None:
         _log(i18n.tr("Загрузка нейросети YOLO (при первом запуске - до ~20с)..."))
         model = load_yolo_model()
+    # профили атлетов по трекам для ленты «Атлеты дня» до нарезки
+    # (processing.yaml: athletes_enabled: 1; по умолчанию выключено)
+    track_embedder = None
+    if scan_mode and split_athletes and params.get('athletes_enabled', 0.0):
+        try:
+            import attempts_v2
+            track_embedder = attempts_v2._get_embedder(attempts_v2.default_device())
+        except Exception as e:
+            _log(i18n.tr("  Атрибутика недоступна ({err}) - зоны будут без reid", err=e))
 
     video_files = sorted(input_paths, key=os.path.basename)
     attempt_number = begin_attempt_number
@@ -1359,6 +1419,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                  range_start=file_range_start, range_end=range_end,
                                  size_model=size_model,
                                  entry_zone=entry_zone)
+            if track_embedder is not None:
+                detector.track_embedder = track_embedder
 
         file_t0 = time.time()
         last_hb = file_t0
@@ -1384,6 +1446,8 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
                                          range_end=range_end,
                                          size_model=size_model,
                                  entry_zone=entry_zone)
+                    if track_embedder is not None:
+                        detector.track_embedder = track_embedder
                 sample_index += 1
                 if progress_callback is not None:
                     if stream is not None:

@@ -238,7 +238,9 @@ class AttemptsGridMixin:
 
         # блоки под сеткой (кандидаты, сегменты скана) - каждый
         # начинается со следующего свободного ряда
-        pending, next_row = self._render_pending_candidates(row + 1, max_cols)
+        # лента «Атлеты дня» (2.x) - над разметками, если включена
+        ribbon_row = self._render_athletes_ribbon(row + 1, max_cols)
+        pending, next_row = self._render_pending_candidates(ribbon_row, max_cols)
         segs = self._render_scan_segments(next_row, max_cols)
 
         # подсказка для пустой панели: ни попыток, ни кандидатов, ни сегментов

@@ -110,6 +110,7 @@ class ScanMarksMixin:
         cand['selected'] = var.get()
         self.update_cut_button_state()
         self.save_candidates()
+        self._ribbon_refresh_checks()
 
     def _make_cut_button(self, parent):
         """Кнопка «✂️ Нарезать» в заголовке секции разметок: пересоздаётся
@@ -256,6 +257,8 @@ class ScanMarksMixin:
                         prof = self.attribution.candidate_profile(src, start)
                         if prof is not None:
                             store[name] = dict(prof)
+                        # подтверждённое в ленте «Атлеты дня» имя - на клип
+                        self._ribbon_on_cut(src, start, name)
                     else:
                         it['cut_as'] = name
                         prof = self._segment_profiles.get(it.get('key'))

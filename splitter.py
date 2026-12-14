@@ -610,6 +610,10 @@ class _Detector:
         self.thumb_t = None
         self.thumb_frame = None
         self.roi_center_norm = self._roi_center_norm(roi)
+        # профиль атлета зоны по треку (athletes_enabled): process_video
+        # задаёт эмбеддер OSNet; None - профили не копятся (как раньше)
+        self.track_embedder = None
+        self._zone_prof = None
 
     @staticmethod
     def _roi_center_norm(roi):
@@ -720,6 +724,8 @@ class _Detector:
         False (остановка по запросу callback) или None."""
         small_frame, small_frame_original, results = self._infer(frame)
         frame_h = float(small_frame.shape[0]) or 1.0
+        if self._zone_prof is not None and self.in_attempt:
+            self._zone_prof.on_sample(current_sec, self.last_frame, results)
 
         # Проверка наличия объектов в ТЕКУЩЕМ кадре
         person_detected_in_frame = False
@@ -875,6 +881,7 @@ class _Detector:
                         # сэмпл подхода перед входом в зону (или вход), но
                         # не раньше конца прошлой попытки
                         self.start_time = max(self.approach_t, self.end_time or 0.0)
+                        self._zone_profile_start(current_sec, results)
                         if self.scan_mode:
                             # скан-режим: считаются все зоны, включая потом
                             # отброшенные как дубли области - номер служебный
@@ -902,15 +909,44 @@ class _Detector:
 
         return None
 
+    def _zone_profile_start(self, current_sec, results):
+        """Одиночный режим: профиль атлета открытой зоны - по треку
+        главного атлета (track_profile.TrackZoneProfiler, как в скане атлетов)."""
+        if self.track_embedder is None:
+            return
+        self._zone_prof = _track_profile.TrackZoneProfiler(
+            self.start_time, None if _track_profile.roi_is_rect(self.roi) else self.roi,
+            reid_embed_rate=float(self.params.get('reid_embed_rate', 3.0) or 3.0),
+            embedder=self.track_embedder, model_names=self.model.names, rate=self.rate)
+        self._zone_prof.on_sample(current_sec, self.last_frame, results)
+
+    def _zone_profile_of(self, start_time, end_time):
+        prof, self._zone_prof = self._zone_prof, None
+        if prof is None:
+            return None
+        r = prof.result(start_time, end_time)
+        full = _track_profile.full_vector(r)
+        if full is None:
+            return None
+        boat = r['boat'] if r['boat'] is not None else np.zeros(_track_profile.BOAT_DIM)
+        return {'vest': full, 'boat': boat, 'version': r['profile_version']}
+
     def _finalize(self, start_time, end_time):
         """Финализирует попытку с учётом диапазона и длительности файла."""
         end_limit = self.real_duration
         if self.range_end is not None:
             end_limit = min(end_limit, self.range_end)
+        callback = self.callback
+        if self.track_embedder is not None:
+            profile = self._zone_profile_of(start_time, end_time)
+
+            def callback(attempt, _cb=self.callback, _p=profile):
+                attempt.profile = _p
+                return _cb(attempt)
         result, self.attempt_number = _finalize_attempt(
             self.attempt_number, start_time, end_time, end_limit,
             self.person_bbox, self.base_frame, self.best_frame, self.person_frame,
-            self.fallback_frame, self.video_file, self.callback, self.params,
+            self.fallback_frame, self.video_file, callback, self.params,
             scan_mode=self.scan_mode,
             thumb_t=self.thumb_t, thumb_frame=self.thumb_frame,
             duration_slack=0.5 / self.rate)
@@ -1295,7 +1331,7 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     # профили атлетов по трекам для ленты «Атлеты дня» до нарезки
     # (processing.yaml: athletes_enabled: 1; по умолчанию выключено)
     track_embedder = None
-    if scan_mode and split_athletes and params.get('athletes_enabled', 0.0):
+    if scan_mode and params.get('athletes_enabled', 0.0):
         try:
             import attempts_v2
             track_embedder = attempts_v2._get_embedder(attempts_v2.default_device())

@@ -872,6 +872,8 @@ class ProcessingRunMixin:
                     n = np.linalg.norm(vest_full)
                     prof = {'vest': vest_full / max(n, 1e-9),
                             'boat': r['boat'] if r['boat'] is not None else np.zeros(18)}
+                    if r.get('profile_version'):
+                        prof['version'] = r['profile_version']
                     profiles[key] = prof
                     sims = {a: self._attempt_athlete_sim(prof, b)[0]
                             for a, b in banks.items()}

@@ -496,5 +496,19 @@
   "Определение атлетов остановлено: {done} из {total}": "Athlete detection stopped: {done} of {total}",
   "Определить атлетов": "Detect athletes",
   "Определить атлетов: клипов {n}, считать профиль: {k}": "Detect athletes: {n} clips, profiles to compute: {k}",
-  "Ошибка определения атлетов: {err} {trace}": "Athlete detection error: {err} {trace}"
+  "Ошибка определения атлетов: {err} {trace}": "Athlete detection error: {err} {trace}",
+  "Атлеты": "Athletes",
+  "Атлеты…": "Athletes…",
+  "Выберите атлетов в списке: {n}": "Select athletes in the list: {n}",
+  "Забыть": "Forget",
+  "Забыть атлета «{name}»? Его образцы удалятся с этого компьютера, подписи в днях станут пустыми.": "Forget athlete \"{name}\"? Their samples will be deleted from this computer, and their labels in days will become empty.",
+  "Имя": "Name",
+  "Образцов": "Samples",
+  "Объединить": "Merge",
+  "Переименовать": "Rename",
+  "Последний раз": "Last seen",
+  "Убрать подписи «{name}» в текущем дне сразу?": "Remove \"{name}\" labels in the current day right away?",
+  "Хранится только на этом компьютере": "Stored only on this computer",
+  "Это один человек: «{other}» станет «{keep}».\nОбразцы и подписи во всех днях перейдут к «{keep}».": "This is one person: \"{other}\" will become \"{keep}\".\nSamples and labels in all days will move to \"{keep}\".",
+  "Это я": "This is me"
 }

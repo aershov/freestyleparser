@@ -191,3 +191,18 @@ def test_migrate_on_open(tmp_path):
 @pytest.mark.parametrize('flt', [(tm.F_ALL,), (tm.F_NONE,), (tm.F_REVIEW,)])
 def test_filter_empty_day(flt):
     assert tm.filter_attempts([], {}, flt) == []
+
+
+def test_library_rows_and_merge_order(tmp_path):
+    lib = AthleteLibrary(str(tmp_path))
+    b, a = lib.create('Борис'), lib.create('анна')
+    lib.add_sample(b, _vec(1), None)
+    lib.set_me(a)
+    rows = tm.library_rows(lib)
+    assert [r[1] for r in rows] == ['анна', 'Борис']
+    assert rows[0][2] is True and rows[1][3] == 1
+    by = {r[0]: r for r in rows}
+    assert tm.merge_order(by, a, b) == (b, a)      # у Бориса больше образцов
+    lib.add_sample(a, _vec(2), None)
+    by = {r[0]: r for r in tm.library_rows(lib)}
+    assert tm.merge_order(by, b, a) == (a, b)      # поровну - «это я»

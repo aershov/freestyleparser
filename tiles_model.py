@@ -164,3 +164,22 @@ def seed_samples(library, day_data, day_tag, profiles, names, version, canonical
         if library.add_sample(a['athlete'], p['vest'], p['boat'], source=src):
             n_added += 1
     return n_added
+
+
+def library_rows(library):
+    """Строки окна «Атлеты…»: [(uuid, имя, это я, образцов, последний раз
+    виден)] по имени."""
+    rows = []
+    for aid, a in library.athletes().items():
+        rows.append((aid, a.get('name') or '', bool(a.get('is_me')),
+                     library.sample_count(aid), a.get('last_seen') or ''))
+    return sorted(rows, key=lambda r: (r[1].casefold(), r[0]))
+
+
+def merge_order(rows_by_id, a, b):
+    """Кто остаётся при объединении: больше образцов, при равенстве -
+    «это я», затем первый выбранный. -> (keep, other)."""
+    ra, rb = rows_by_id[a], rows_by_id[b]
+    if (rb[3], rb[2]) > (ra[3], ra[2]):
+        return b, a
+    return a, b

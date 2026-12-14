@@ -7,6 +7,7 @@
   отмеченных плитках имя назначается всем отмеченным;
 - фильтры над сеткой: Все · Без атлета · На проверку · <Имя>;
 - «Определить атлетов»: профили клипов по треку + подсказки;
+- «Атлеты…» - окно библиотеки (athletes_window.py);
 - при открытии дня - однократный перенос mapping.yaml/assignments.yaml.
 
 Логика без UI - tiles_model.py / ribbon_model.py. Методы приложения -
@@ -111,6 +112,8 @@ class AthletesTilesMixin:
         for aid, n in sorted(counts['athletes'].items(),
                              key=lambda kv: (-kv[1], self._athlete_name(kv[0]).casefold())):
             chip(f"{self._athlete_name(aid)} ({n})", (tm.F_ATHLETE, aid))
+        btn = tk.Button(bar, text=i18n.tr("Атлеты…"), command=self.open_athletes_window)
+        btn.pack(side=tk.RIGHT, padx=2)
         det = tk.Button(bar, text=i18n.tr("Определить атлетов"),
                         command=self.start_detect_athletes)
         det.pack(side=tk.RIGHT, padx=2)
@@ -348,3 +351,9 @@ class AthletesTilesMixin:
             self.processing = False
             self.need_update_attempts = True
             self.post_ui(lambda: self._after_worker_ui(False))
+
+    # === Окно «Атлеты…» ===
+
+    def open_athletes_window(self):
+        from athletes_window import AthletesWindow
+        AthletesWindow(self)

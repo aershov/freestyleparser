@@ -554,8 +554,6 @@ class ProcessingBlocksMixin:
         и требование по диску (N = суммарный размер исходников)."""
         base = self._mode_label(code)
         gb = self._strategy_disk_gb()
-        if code == 'athletes':
-            return base + i18n.tr(" + без записи на диск")
         if code == 'manual':
             # нарезки нет - место нужно только под сохранённые попытки
             return base + i18n.tr(" + диск только под сохранённые попытки")
@@ -698,6 +696,7 @@ class ProcessingBlocksMixin:
             1.0 if self.athletes_enabled_var.get() else 0.0
         if getattr(self, 'output_folder', None):
             self.save_processing_config()
+            self._athletes_migrate_day()
         self.need_update_attempts = True
 
     def _sync_params_from_ui(self):

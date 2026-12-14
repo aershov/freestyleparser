@@ -389,7 +389,7 @@ class DayFilesMixin:
     def _render_file_list(self):
         """Список выбранных файлов с отметками состояния:
         отсутствует на диске - красным с суффиксом; в папке с частичной
-        работой (есть отметки/кандидаты/сегменты) необработанные файлы -
+        работой (есть отметки/кандидаты) необработанные файлы -
         красным. В чистой папке ничего не краснеет."""
         if not hasattr(self, 'listbox_files'):
             return
@@ -459,19 +459,15 @@ class DayFilesMixin:
     def _folder_has_work(self):
         """Есть ли в папке следы обработки (значит, недоделанные файлы -
         это именно недоделка, а не чистый лист)."""
-        if self.candidates or self.athlete_segments:
+        if self.candidates:
             return True
         return bool(self._load_processed())
 
     def _file_is_done(self, base):
-        """Из файла уже есть результаты в этой папке: кандидаты или
-        сегменты атлетов (отметки processed.yaml проверяет вызывающий -
-        _render_file_list)."""
+        """Из файла уже есть результаты в этой папке: кандидаты
+        (отметки processed.yaml проверяет вызывающий - _render_file_list)."""
         for c in self.candidates:
             if os.path.basename(str(c.get('file', ''))) == base:
-                return True
-        for s in self.athlete_segments:
-            if os.path.basename(str(s.get('file', ''))) == base:
                 return True
         return False
 
@@ -701,16 +697,14 @@ class DayFilesMixin:
         self.load_candidates()
         self.update_cut_button_state()
 
-        # Перезагружаем маппинг из новой папки
-        self.load_athlete_mapping()
-        self._load_assignments()
-        self._load_segments()
-        
         # Загружаем рейтинги
         self.load_ratings()
+        # атлеты 2.x: однократный перенос mapping.yaml -> athletes.yaml
+        self._athletes_filter = ('all',)
+        self._clips_view = None
+        self._athletes_migrate_day()
 
         # Обновляем интерфейс
-        self.update_athlete_list()
         self.update_attempt_thumbnails()
         self.update_folder_status()
         self._render_file_list()

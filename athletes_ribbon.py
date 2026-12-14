@@ -7,6 +7,12 @@
 разметки группы для «Нарезать». Клик по подписи - меню имён: выбор
 имени = подтверждение (атлет в библиотеке, образцы, athletes.yaml дня).
 
+Те же карточки - для нарезанных клипов дня (вид «Группы дня» вместо
+сетки попыток, _render_clips_view): источник - attempt_profiles.npz и
+превью клипов, без галочек «Нарезать»; двойной клик открывает клип;
+после именования группы правило подписей по группам пересчитывается.
+Источник карточки - card['src'] ('cands' | 'clips').
+
 Методы приложения - в AthletesRibbonMixin (FreestyleParserApp наследует).
 Логика без UI - ribbon_model.py.
 """
@@ -20,7 +26,9 @@ from tkinter import simpledialog
 import i18n
 import ribbon_model as rm
 
-CARD_W, CARD_H = 120, 90
+CARD_W, CARD_H = 240, 180      # карточка ленты (кроп атлета)
+PREVIEW_W, PREVIEW_H = 480, 360  # наведение: крупно
+STRIP_W, STRIP_H = 120, 90       # наведение: другие попытки группы
 
 
 class AthletesRibbonMixin:
@@ -52,17 +60,32 @@ class AthletesRibbonMixin:
                     for c in self.candidates if c['status'] == 'pending'}
 
     def _ribbon_cards(self, pending):
+        """Карточки ленты разметок: (основные, свёрнутые в «Остальные»).
+        Заодно - карта «разметка -> карточка» для меток на плитках."""
         import day_athletes as da
         profiles = self.attribution.load_candidate_profiles()
         if not any(k in profiles for k in pending):
-            return []
+            return [], []
         lib = self._ribbon_library()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
         day = da.load_day(self.output_folder)
         selected = {k for k, c in pending.items() if c.get('selected')}
         self._ribbon_selected_at_render = selected
-        return rm.build_cards(list(pending), profiles, day['attempts'],
-                              lib.matching_banks(), names, selected=selected)
+        cards = rm.build_cards(list(pending), profiles, day['attempts'],
+                               lib.matching_banks(), names, selected=selected)
+        return self._ribbon_present(cards, profiles, 'cands')
+
+    def _ribbon_present(self, cards, profiles, src):
+        """Подача карточек: одиночки - в «Остальные», ближайшая группа,
+        цвет группы, источник. -> (основные, свёрнутые)."""
+        main, rest = rm.collapse_rest(cards)
+        rm.nearest_groups(main + rest, profiles)
+        rm.card_outliers(main + rest, profiles)
+        rm.assign_colors(main + rest)
+        for c in main + rest:
+            c['src'] = src
+        self._ribbon_by_id = {c['id']: c for c in main + rest}
+        return main, rest
 
     def _ribbon_day_tag(self):
         return os.path.basename(os.path.normpath(self.output_folder))
@@ -74,51 +97,170 @@ class AthletesRibbonMixin:
         -> следующий свободный ряд."""
         self._ribbon_vars = []
         self._ribbon_count_label = None
+        self._ribbon_member_map = {}
         if not self._ribbon_enabled() or not getattr(self, 'output_folder', None):
             return next_row
         pending = self._ribbon_pending()
         if not pending:
             return next_row
         try:
-            cards = self._ribbon_cards(pending)
+            main, rest = self._ribbon_cards(pending)
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.WARNING)
             return next_row
-        if not cards:
+        if not main and not rest:
             return next_row
         self._ribbon_pending_map = pending
+        self._ribbon_member_map = rm.member_index(main + rest)
 
         box = tk.Frame(self.attempts_scrollable_frame)
         box.grid(row=next_row, column=0, columnspan=max_cols, sticky='w',
                  padx=5, pady=(12, 2))
         head = tk.Frame(box)
         head.pack(fill=tk.X)
-        tk.Label(head, text=i18n.tr("—— Атлеты дня ({n}) ——", n=len(cards)),
-                 fg="#555555").pack(side=tk.LEFT)
+        title = tk.Label(head, text=i18n.tr("—— Атлеты дня ({n}) ——", n=len(main)),
+                         fg="#555555")
+        title.pack(side=tk.LEFT)
+        self._attach_tooltip(title, i18n.tr(
+            "Разметки, сгруппированные по атлетам. Галочка группы отмечает\n"
+            "все её разметки для «Нарезать»; клик по подписи - назвать атлета.\n"
+            "Наведите на превью - крупно и другие попытки группы."))
+        for text, value in ((i18n.tr("Выбрать все"), True), (i18n.tr("Снять все"), False)):
+            tk.Button(head, text=text, bd=1,
+                      command=lambda v=value: self._ribbon_select_all(v)).pack(side=tk.LEFT, padx=2)
         self._ribbon_count_label = tk.Label(head, fg="#555555")
         self._ribbon_count_label.pack(side=tk.LEFT, padx=10)
-        self._attach_tooltip(head, i18n.tr(
-            "Разметки, сгруппированные по атлетам. Галочка группы отмечает\n"
-            "все её разметки для «Нарезать»; клик по подписи - назвать атлета."))
 
-        grid = tk.Frame(box)
-        grid.pack(fill=tk.X)
-        per_row = max(1, max_cols * 2)
-        for i, card in enumerate(cards):
-            row, col = divmod(i, per_row)
-            self._make_ribbon_card(grid, card, row, col)
+        self._render_ribbon_grid(box, main, rest, max_cols)
         self._ribbon_refresh_checks()
         return next_row + 1
 
+    def _render_ribbon_grid(self, parent, main, rest, max_cols):
+        """Карточки + «Остальные (N)» в конце (клик - развернуть)."""
+        grid = tk.Frame(parent)
+        grid.pack(fill=tk.X)
+        try:
+            width = self.attempts_canvas.winfo_width()
+        except Exception:
+            width = 0
+        per_row = max(1, (width - 20) // (CARD_W + 14)) if width > 1 else max(1, max_cols)
+        shown = list(main)
+        expanded = bool(rest) and getattr(self, '_ribbon_rest_open', False)
+        if expanded:
+            shown += rest
+        i = 0
+        for i, card in enumerate(shown):
+            r, c = divmod(i, per_row)
+            self._make_ribbon_card(grid, card, r, c)
+        if rest:
+            r, c = divmod(len(shown), per_row)
+            text = i18n.tr("▴ Свернуть остальные ({n})", n=len(rest)) if expanded \
+                else i18n.tr("▾ Остальные ({n})", n=len(rest))
+            more = tk.Label(grid, text=text, fg='#1565c0', cursor='hand2',
+                            font=('Arial', 10, 'underline'))
+            more.grid(row=r, column=c, padx=8, pady=8, sticky='w')
+            more.bind('<Button-1>', lambda e: self._ribbon_toggle_rest())
+            self._attach_tooltip(more, i18n.tr(
+                "Одиночные разметки без уверенного имени: короткие или\n"
+                "нечёткие попытки, которые не сложились в группу."))
+        # кропы: сначала представители карточек, затем кадры для наведения
+        thumbs = [self._card_thumb(c)[1] for c in shown]
+        thumbs += [self._member_thumb(c, m)[1] for c in shown
+                   for m in [m for m in c['members'] if m != c['representative']][:4]]
+        self._ensure_crops(thumbs)
+
+    def _ribbon_toggle_rest(self):
+        self._ribbon_rest_open = not getattr(self, '_ribbon_rest_open', False)
+        self.update_attempt_thumbnails()
+
+    def _ribbon_select_all(self, value):
+        """«Выбрать все» / «Снять все»: отметки всех разметок для «Нарезать»."""
+        self._select_all_pending(value)
+        self._ribbon_refresh_checks()
+
+    def _card_thumb(self, card):
+        """-> (представитель: кандидат или имя клипа, путь превью | None)."""
+        return self._member_thumb(card, card['representative'])
+
+    def _member_thumb(self, card, key):
+        if card.get('src') == 'clips':
+            return key, os.path.join(self.output_folder, f"{os.path.splitext(key)[0]}.jpg")
+        cand = (getattr(self, '_ribbon_pending_map', None) or {}).get(key)
+        return cand, (cand.get('thumbnail') if cand else None)
+
+    def _card_photo(self, thumb, w, h):
+        """Фото карточки: кроп атлета, если уже посчитан, иначе весь кадр
+        (кэш по пути, размеру и mtime)."""
+        import athlete_crops as ac
+        crop = ac.crop_path(self.output_folder, thumb)
+        path = crop if os.path.exists(crop) else thumb
+        cache = getattr(self, '_card_photo_cache', None)
+        if cache is None:
+            cache = self._card_photo_cache = {}
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return None
+        key = (path, w, h)
+        hit = cache.get(key)
+        if hit and hit[0] == mtime:
+            return hit[1]
+        photo = self._fit_photo(path, w, h)
+        cache[key] = (mtime, photo)
+        return photo
+
+    def _ensure_crops(self, thumbs):
+        """Фоновый расчёт кропов атлета для превью без кропа."""
+        import athlete_crops as ac
+        failed = getattr(self, '_crop_failed', None)
+        if failed is None:
+            failed = self._crop_failed = set()
+        todo = [t for t in thumbs if t and os.path.exists(t) and t not in failed
+                and not os.path.exists(ac.crop_path(self.output_folder, t))]
+        if not todo or getattr(self, '_crops_running', False):
+            return
+        self._crops_running = True
+        folder, roi = self.output_folder, getattr(self, 'roi', None)
+        # рамка атлета попытки на кадре превью (новые сканы) - без YOLO
+        boxes = {os.path.basename(c['thumbnail']): c['thumb_box']
+                 for c in getattr(self, 'candidates', None) or []
+                 if c.get('thumbnail') and c.get('thumb_box')}
+
+        def work():
+            made = 0
+            try:
+                for t in todo:
+                    try:
+                        box = boxes.get(os.path.basename(t))
+                        if box is None and getattr(self, '_thumb_model', None) is None:
+                            from splitter import load_yolo_model
+                            self._thumb_model = load_yolo_model()
+                        if ac.make_crop(t, ac.crop_path(folder, t),
+                                        getattr(self, '_thumb_model', None), roi, box=box):
+                            made += 1
+                        else:
+                            failed.add(t)
+                    except Exception:
+                        failed.add(t)
+            except Exception as e:
+                self.log(i18n.tr("Ошибка кропа атлета: {err}", err=e), logging.WARNING)
+            finally:
+                self._crops_running = False
+                if made and folder == self.output_folder:
+                    self.need_update_attempts = True
+        threading.Thread(target=work, daemon=True).start()
+
     def _make_ribbon_card(self, parent, card, row, col):
-        frame = tk.Frame(parent, bd=1, relief=tk.GROOVE)
-        frame.grid(row=row, column=col, padx=3, pady=3, sticky='n')
-        rep = self._ribbon_pending_map.get(card['representative'])
-        thumb = rep.get('thumbnail') if rep else None
+        color = card.get('color') or '#999999'
+        frame = tk.Frame(parent, bd=0, highlightthickness=3,
+                         highlightbackground=color, highlightcolor=color)
+        frame.grid(row=row, column=col, padx=4, pady=4, sticky='n')
+        clips = card.get('src') == 'clips'
+        rep, thumb = self._card_thumb(card)
         img_label = None
         if thumb and os.path.exists(thumb):
             try:
-                photo = self._fit_photo(thumb, CARD_W, CARD_H)
+                photo = self._card_photo(thumb, CARD_W, CARD_H)
                 img_label = tk.Label(frame, image=photo)
                 img_label.image = photo
                 img_label.pack()
@@ -128,10 +270,11 @@ class AthletesRibbonMixin:
         row_f = tk.Frame(frame)
         row_f.pack(fill=tk.X)
         var = tk.StringVar(value='none')
-        cb = tk.Checkbutton(row_f, variable=var, onvalue='all', offvalue='none',
-                            tristatevalue='some',
-                            command=lambda c=card, v=var: self._ribbon_toggle(c, v))
-        cb.pack(side=tk.LEFT)
+        if not clips:
+            cb = tk.Checkbutton(row_f, variable=var, onvalue='all', offvalue='none',
+                                tristatevalue='some',
+                                command=lambda c=card, v=var: self._ribbon_toggle(c, v))
+            cb.pack(side=tk.LEFT)
         text, fg, font = self._ribbon_label_style(card)
         name = tk.Label(row_f, text=text, fg=fg, font=font, cursor='hand2')
         name.pack(side=tk.LEFT)
@@ -139,14 +282,88 @@ class AthletesRibbonMixin:
         if card.get('maybe') and card['level'] != rm.CONFIRMED:
             tk.Label(frame, text=i18n.tr("возможно, это {name}", name=card['maybe'][1]),
                      fg='#e65100', font=('Arial', 8)).pack()
+        if card.get('outliers'):
+            warn = tk.Label(frame, text=i18n.tr("⚠ похоже, тут двое: {n}", n=len(card['outliers'])),
+                            fg='#e65100', font=('Arial', 9, 'bold'), cursor='hand2')
+            warn.pack()
+            warn.bind('<Button-1>', lambda e, c=card: self._ribbon_split_ask(c))
+            self._attach_tooltip(warn, i18n.tr(
+                "Эти попытки не похожи на остальные попытки атлета - возможно, "
+                "другой человек.\nКлик - посмотреть и отделить."))
+        near = card.get('nearest')
+        other = (getattr(self, '_ribbon_by_id', None) or {}).get(near[0]) if near else None
+        if other is not None:
+            tk.Label(frame, text=i18n.tr("≈ {name} · {pct:.0f}%",
+                                         name=self._ribbon_label_style(other)[0],
+                                         pct=near[1] * 100),
+                     fg=other.get('color') or '#777777', font=('Arial', 8)).pack()
 
-        for w in (name, img_label):
-            if w is not None:
-                w.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
-                self._attach_tooltip(w, self._ribbon_tooltip(card))
-        if img_label is not None and rep is not None:
-            img_label.bind('<Double-Button-1>', lambda e, c=rep: self.show_candidate_video(c))
-        self._ribbon_vars.append((card, var))
+        name.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
+        self._attach_tooltip(name, self._ribbon_tooltip(card))
+        if img_label is not None:
+            img_label.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
+            self._attach_card_preview(img_label, card)
+            if rep is not None:
+                if clips:
+                    img_label.bind('<Double-Button-1>', lambda e, n=rep: self.show_attempt_video(n))
+                else:
+                    img_label.bind('<Double-Button-1>', lambda e, c=rep: self.show_candidate_video(c))
+        if not clips:
+            self._ribbon_vars.append((card, var))
+
+    def _attach_card_preview(self, widget, card):
+        """Наведение на превью карточки: крупный кроп представителя и
+        полоска из 4 других попыток группы."""
+        tip = {'tw': None}
+
+        def enter(_):
+            if tip['tw']:
+                return
+            try:
+                tw = tk.Toplevel(widget)
+                tw.wm_overrideredirect(True)
+                tw.wm_geometry(f"+{widget.winfo_rootx() + widget.winfo_width() + 6}+"
+                               f"{max(0, widget.winfo_rooty() - 40)}")
+                body = tk.Frame(tw, bg='#ffffe0', bd=1, relief='solid')
+                body.pack()
+                keep = []
+                _rep, thumb = self._card_thumb(card)
+                if thumb and os.path.exists(thumb):
+                    big = self._card_photo(thumb, PREVIEW_W, PREVIEW_H)
+                    keep.append(big)
+                    tk.Label(body, image=big, bg='#ffffe0').pack(padx=3, pady=3)
+                others = [m for m in card['members'] if m != card['representative']][:4]
+                if others:
+                    strip = tk.Frame(body, bg='#ffffe0')
+                    strip.pack(padx=3, pady=(0, 3))
+                    for m in others:
+                        _o, t = self._member_thumb(card, m)
+                        if t and os.path.exists(t):
+                            ph = self._card_photo(t, STRIP_W, STRIP_H)
+                            keep.append(ph)
+                            tk.Label(strip, image=ph, bg='#ffffe0').pack(side=tk.LEFT, padx=1)
+                tw._photos = keep
+                tip['tw'] = tw
+                self._ensure_crops([self._member_thumb(card, m)[1] for m in others])
+            except Exception:
+                tip['tw'] = None
+
+        def leave(_):
+            if tip['tw']:
+                tip['tw'].destroy()
+                tip['tw'] = None
+
+        widget.bind('<Enter>', enter)
+        widget.bind('<Leave>', leave)
+
+    def ribbon_mark(self, key):
+        """Метка разметки на плитке сетки: (текст, цвет текста, шрифт, цвет
+        группы) карточки ленты, к которой разметка относится; None - нет."""
+        card = (getattr(self, '_ribbon_member_map', None) or {}).get(key)
+        if card is None:
+            return None
+        text, fg, font = self._ribbon_label_style(card)
+        return text, fg, font, card.get('color') or '#999999'
 
     def _ribbon_label_style(self, card):
         level = card['level']
@@ -160,6 +377,9 @@ class AthletesRibbonMixin:
 
     def _ribbon_tooltip(self, card):
         lines = [i18n.tr("Попыток: {count}", count=len(card['members']))]
+        if card.get('src') == 'clips':
+            lines.append(", ".join(card['members'][:8])
+                         + (" …" if len(card['members']) > 8 else ""))
         if card['level'] == rm.CONFIRMED:
             lines.append(i18n.tr("Подтверждено"))
         for _k, name, score in card['candidates']:
@@ -269,9 +489,18 @@ class AthletesRibbonMixin:
         лучшие образцы группы - в библиотеку, разметки группы - confirmed
         в athletes.yaml дня."""
         import day_athletes as da
+        clips = card.get('src') == 'clips'
         try:
             lib = self._ribbon_library()
-            profiles = self.attribution.load_candidate_profiles()
+            profiles = self._load_profile_store() if clips \
+                else self.attribution.load_candidate_profiles()
+            checked = self._mix_check(card['members'], key, name, profiles,
+                                      card.get('src') or 'cands')
+            if checked is None:
+                return
+            members, exclude = checked
+            if members != card['members']:
+                card = dict(card, members=members)
             with self._ribbon_lock_obj():
                 day = da.load_day(self.output_folder)
                 if card['level'] == rm.CONFIRMED:
@@ -280,13 +509,17 @@ class AthletesRibbonMixin:
                     rm.reset(day, card['members'], lib, self._ribbon_day_tag())
                 aid, created = rm.resolve_athlete(lib, key, name)
                 added = rm.confirm(lib, day, self._ribbon_day_tag(), card['members'],
-                                   profiles, aid, created)
+                                   profiles, aid, created, exclude=exclude)
+                if clips:
+                    self._clips_resuggest(day, profiles, lib)
                 da.save_day(self.output_folder, day)
             self.log(i18n.tr("Атлет {name}: {n} разметок, образцов в библиотеку: {k}",
                              name=lib.name(aid), n=len(card['members']), k=added))
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
+        if card.get('after'):
+            card['after']()
 
     def _ribbon_reset(self, card):
         """Снимает подтверждение с разметок карточки и убирает из
@@ -294,10 +527,13 @@ class AthletesRibbonMixin:
         подтверждением и оставшийся без образцов, удаляется)."""
         import day_athletes as da
         try:
+            lib = self._ribbon_library()
             with self._ribbon_lock_obj():
                 day = da.load_day(self.output_folder)
-                removed, forgotten = rm.reset(day, card['members'], self._ribbon_library(),
+                removed, forgotten = rm.reset(day, card['members'], lib,
                                               self._ribbon_day_tag())
+                if card.get('src') == 'clips':
+                    self._clips_resuggest(day, self._load_profile_store(), lib)
                 da.save_day(self.output_folder, day)
             self.log(i18n.tr("Подтверждение снято: {n} разметок, образцов убрано: {k}, "
                              "атлетов удалено: {a}", n=len(card['members']),
@@ -305,6 +541,8 @@ class AthletesRibbonMixin:
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
+        if card.get('after'):
+            card['after']()
 
     # === Нарезка ===
 
@@ -322,3 +560,287 @@ class AthletesRibbonMixin:
                     da.save_day(folder, day)
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.WARNING)
+
+    # === Группы дня для нарезанных клипов ===
+
+    def _day_clips(self):
+        folder = getattr(self, 'output_folder', None)
+        if not folder or not os.path.isdir(folder):
+            return []
+        return sorted(f for f in os.listdir(folder) if f.endswith('.mp4'))
+
+    def _clips_resuggest(self, day, profiles, lib):
+        """Пересчёт подписей по группам дня (после именования группы
+        клипов): группы с подтверждённым атлетом получают авто."""
+        import tiles_model as tm
+        tm.canonicalize_day(day, lib.canonical)
+        tm.apply_suggestions(day, profiles, lib.matching_banks(), self._day_clips(),
+                             lib.canonical)
+
+    def _clip_cards(self, day=None):
+        """Карточки групп нарезанных клипов дня (кэш по файлам дня и
+        библиотеки). -> [] без профилей."""
+        import day_athletes as da
+        folder = self.output_folder
+        clips = self._day_clips()
+        lib = self._ribbon_library()
+
+        def mtime(p):
+            try:
+                return os.path.getmtime(p)
+            except OSError:
+                return 0
+        key = (folder, tuple(clips), mtime(os.path.join(folder, 'attempt_profiles.npz')),
+               mtime(da.day_file(folder)),
+               mtime(os.path.join(lib.root, 'index.yaml')) if hasattr(lib, 'root') else 0,
+               len(lib.athletes()))
+        cache = getattr(self, '_clip_cards_cache', None)
+        if cache and cache[0] == key:
+            return cache[1]
+        profiles = self._load_profile_store()
+        if day is None:
+            day = self._load_day_athletes()
+        names = {k: a.get('name') for k, a in lib.athletes().items()}
+        cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names)
+        rm.card_outliers(cards, profiles)
+        for c in cards:
+            c['src'] = 'clips'
+        self._clip_cards_cache = (key, cards)
+        self._clip_profiles = profiles
+        return cards
+
+    def open_clips_view(self, mode):
+        """Вид «Группы дня» вместо сетки: mode 'new' - только новые люди,
+        'all' - все группы."""
+        self._clips_view = mode
+        self.update_attempt_thumbnails()
+
+    def close_clips_view(self):
+        self._clips_view = None
+        self.update_attempt_thumbnails()
+
+    def _render_clips_view(self, max_cols):
+        """Карточки групп клипов в панели попыток (вместо сетки)."""
+        mode = getattr(self, '_clips_view', None)
+        frame = self.attempts_scrollable_frame
+        head = tk.Frame(frame)
+        head.grid(row=0, column=0, columnspan=max_cols, sticky='w', padx=5, pady=(6, 2))
+        tk.Button(head, text=i18n.tr("← К попыткам"),
+                  command=self.close_clips_view).pack(side=tk.LEFT)
+        try:
+            cards = self._clip_cards(self._tiles_day)
+        except Exception as e:
+            self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.WARNING)
+            cards = []
+        shown = [c for c in cards if c['level'] == 'none'] if mode == 'new' else cards
+        main, rest = self._ribbon_present([dict(c) for c in shown],
+                                          getattr(self, '_clip_profiles', {}), 'clips')
+        title = i18n.tr("Новые люди: {n} групп — клик по подписи, чтобы назвать",
+                        n=len(main)) if mode == 'new' \
+            else i18n.tr("Группы дня: {n}", n=len(main))
+        tk.Label(head, text=title, fg="#555555").pack(side=tk.LEFT, padx=10)
+        other = 'all' if mode == 'new' else 'new'
+        tk.Button(head, text=i18n.tr("Все группы") if other == 'all'
+                  else i18n.tr("Только новые"),
+                  command=lambda: self.open_clips_view(other)).pack(side=tk.LEFT)
+        self._attach_tooltip(head, i18n.tr(
+            "Нарезанные попытки дня, сгруппированные по похожести атлета.\n"
+            "Клик по подписи - назвать группу; двойной клик по превью - видео.\n"
+            "После имени остальные попытки подписываются заново."))
+        if not shown:
+            tk.Label(frame, text=i18n.tr("Групп нет: сначала «Определить атлетов»")
+                     if not cards else i18n.tr("Все группы названы или узнаны"),
+                     fg='#888888').grid(row=1, column=0, columnspan=max_cols, pady=20)
+            return
+        box = tk.Frame(frame)
+        box.grid(row=1, column=0, columnspan=max_cols, sticky='w', padx=5)
+        self._render_ribbon_grid(box, main, rest, max_cols)
+
+    # === Одна попытка: метка разметки и плеер ===
+
+    def _single_card(self, key, src):
+        """Карточка из одной попытки (разметка 'cands' или клип 'clips')
+        для того же меню имён, что у карточек ленты."""
+        import tiles_model as tm
+        lib = self._ribbon_library()
+        day = self._load_day_athletes()
+        cur = tm.entry(day['attempts'], key, lib.canonical) or {}
+        if cur.get('status') == rm.CONFIRMED:
+            level = rm.CONFIRMED
+        elif cur.get('athlete'):
+            level = cur.get('level') or 'auto'
+        else:
+            level = 'none'
+        profiles = self._load_profile_store() if src == 'clips' \
+            else self.attribution.load_candidate_profiles()
+        banks = lib.matching_banks()
+        cands = [(k, self._athlete_name(k, banks), s)
+                 for k, s in tm.attempt_candidates(profiles.get(key), banks)]
+        aid = cur.get('athlete')
+        return {'id': f'one:{key}', 'members': [key], 'representative': key,
+                'athlete': aid, 'level': level,
+                'name': self._athlete_name(aid) if aid else None, 'number': None,
+                'score': cur.get('sim'), 'candidates': cands, 'similar_to': None,
+                'maybe': None, 'src': src}
+
+    def _single_menu(self, event, key, src, after=None):
+        card = self._single_card(key, src)
+        card['after'] = after
+        self._ribbon_menu(event, card)
+
+    def player_athlete_control(self, parent, key, src, on_open=None):
+        """Ярлык атлета попытки в плеере (клик - меню имён). -> (frame,
+        refresh) или (None, None), если атлеты выключены."""
+        if not self._athletes_on() or not key:
+            return None, None
+        frame = tk.Frame(parent)
+        label = tk.Label(frame, cursor='hand2')
+        label.pack(side=tk.LEFT)
+
+        def refresh():
+            try:
+                card = self._single_card(key, src)
+            except Exception:
+                return
+            if card['level'] == 'none':
+                text, fg, font = i18n.tr("+ атлет"), '#1565c0', ('Arial', 10)
+            else:
+                text, fg, font = self._ribbon_label_style(card)
+            if label.winfo_exists():
+                label.config(text=f"👤 {text}", fg=fg, font=font)
+
+        def click(e):
+            if on_open:
+                on_open()
+            self._single_menu(e, key, src, after=refresh)
+        label.bind('<Button-1>', click)
+        self._attach_tooltip(label, i18n.tr("Атлет попытки: клик - подтвердить или сменить"))
+        refresh()
+        return frame, refresh
+
+    # === «Похоже, тут двое»: выбросы группы ===
+
+    def _outlier_text(self, own, other_name, sim):
+        text = i18n.tr("Не похожа на остальные попытки атлета ({pct:.0f}%)", pct=own * 100)
+        if other_name:
+            text += "\n" + i18n.tr("похожа на «{name}» на {pct:.0f}%",
+                                    name=other_name, pct=sim * 100)
+        return text
+
+    def _card_display_name(self, card_id):
+        c = (getattr(self, '_ribbon_by_id', None) or {}).get(card_id)
+        return self._ribbon_label_style(c)[0] if c is not None else None
+
+    def ribbon_warning(self, key):
+        """Пояснение «⚠» для разметки - выброса подтверждённой карточки;
+        None - не выброс."""
+        card = (getattr(self, '_ribbon_member_map', None) or {}).get(key)
+        o = (card or {}).get('outliers', {}).get(key)
+        if not o:
+            return None
+        return self._outlier_text(o[0], self._card_display_name(o[1]), o[2])
+
+    def clip_warning(self, key):
+        """То же для нарезанного клипа (по группам клипов дня)."""
+        try:
+            cards = self._clip_cards()
+        except Exception:
+            return None
+        by_id = {c['id']: c for c in cards}
+        for c in cards:
+            o = (c.get('outliers') or {}).get(key)
+            if o:
+                other = by_id.get(o[1])
+                name = self._ribbon_label_style(other)[0] if other else None
+                return self._outlier_text(o[0], name, o[2])
+        return None
+
+    def _mix_check(self, members, key, name, profiles, src):
+        """Перед подтверждением: не окажется ли среди попыток атлета
+        (уже подтверждённые за день + эти) кто-то другой. -> (подтверждаемые
+        попытки, исключаемые из образцов) или None - отмена."""
+        lib = self._ribbon_library()
+        day = self._load_day_athletes()
+        target = lib.canonical(key) if key else None
+        by_athlete = {}
+        for k, a in day['attempts'].items():
+            if a.get('status') == rm.CONFIRMED and a.get('athlete') and k not in members:
+                by_athlete.setdefault(lib.canonical(a['athlete']), []).append(k)
+        existing = by_athlete.pop(target, []) if target else []
+        others = {self._athlete_name(aid): ks for aid, ks in by_athlete.items()}
+        out = rm.outliers(profiles, existing + list(members), others)
+        flagged = [m for m in members if m in out]
+        if not flagged:
+            return list(members), []
+        choice = self._mix_dialog(
+            i18n.tr("Похоже, среди попыток «{name}» есть другой человек: "
+                    "эти попытки не похожи на остальные.", name=name),
+            flagged, {m: out[m] for m in flagged}, src,
+            [('all', i18n.tr("Подтвердить всё равно")),
+             ('without', i18n.tr("Подтвердить без них"))
+             if len(flagged) < len(members) else None,
+             (None, i18n.tr("Отмена"))])
+        if choice == 'all':
+            return list(members), flagged     # подтвердить, но не в образцы
+        if choice == 'without':
+            return [m for m in members if m not in flagged], []
+        return None
+
+    def _ribbon_split_ask(self, card):
+        out = {m: (o[0], self._card_display_name(o[1]), o[2])
+               for m, o in (card.get('outliers') or {}).items()}
+        if not out:
+            return
+        choice = self._mix_dialog(
+            i18n.tr("Похоже, среди попыток «{name}» есть другой человек: "
+                    "эти попытки не похожи на остальные.", name=card['name']),
+            list(out), out, card.get('src') or 'cands',
+            [('split', i18n.tr("Отделить")), (None, i18n.tr("Отмена"))])
+        if choice == 'split':
+            self._ribbon_reset(dict(card, members=list(out)))
+
+    def _mix_dialog(self, message, keys, info, src, buttons):
+        """Окно с превью подозрительных попыток и кнопками. -> выбранное
+        значение кнопки (None - отмена/закрытие)."""
+        top = tk.Toplevel(self.root)
+        top.title(i18n.tr("Похоже, тут двое"))
+        top.transient(self.root)
+        tk.Label(top, text=message, wraplength=560, justify='left').pack(padx=10, pady=(10, 6))
+        strip = tk.Frame(top)
+        strip.pack(padx=10)
+        keep = []
+        fake = {'src': src}
+        for i, k in enumerate(keys[:8]):
+            cell = tk.Frame(strip)
+            cell.grid(row=i // 4, column=i % 4, padx=3, pady=3, sticky='n')
+            _o, thumb = self._member_thumb(fake, k)
+            if thumb and os.path.exists(thumb):
+                try:
+                    ph = self._card_photo(thumb, CARD_W, CARD_H)
+                    keep.append(ph)
+                    tk.Label(cell, image=ph).pack()
+                except Exception:
+                    pass
+            own, other, sim = info[k]
+            tk.Label(cell, text=self._outlier_text(own, other, sim), font=('Arial', 8),
+                     fg='#e65100', wraplength=CARD_W, justify='left').pack()
+        if len(keys) > 8:
+            tk.Label(top, text=i18n.tr("…и ещё {n}", n=len(keys) - 8)).pack()
+        top._photos = keep
+        self._ensure_crops([self._member_thumb(fake, k)[1] for k in keys[:8]])
+        res = {'v': None}
+        bar = tk.Frame(top)
+        bar.pack(pady=10)
+        for b in buttons:
+            if b is None:
+                continue
+            val, text = b
+
+            def press(v=val):
+                res['v'] = v
+                top.destroy()
+            tk.Button(bar, text=text, command=press).pack(side=tk.LEFT, padx=4)
+        top.bind('<Escape>', lambda e: top.destroy())
+        top.grab_set()
+        self.root.wait_window(top)
+        return res['v']

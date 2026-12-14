@@ -4,7 +4,8 @@
     {schema: 1,
      attempts: {<имя файла попытки>: {athlete: <uuid>,
                                       status: confirmed | suggested,
-                                      sim: <float | None>}},
+                                      sim: <float | None>,
+                                      level: auto | hint}},   # у suggested
      migrated_from: [mapping.yaml, assignments.yaml]}   # после migrate_day
 
 Атлет хранится по UUID библиотеки (athlete_library), имя для показа
@@ -57,12 +58,14 @@ def save_day(folder, data):
         raise
 
 
-def set_attempt(data, attempt, athlete_id, status, sim=None):
+def set_attempt(data, attempt, athlete_id, status, sim=None, level=None):
     if status not in STATUSES:
         raise ValueError(f'status must be one of {STATUSES}: {status}')
     data['attempts'][attempt] = {
         'athlete': athlete_id, 'status': status,
         'sim': None if sim is None else round(float(sim), 3)}
+    if level is not None:
+        data['attempts'][attempt]['level'] = level
 
 
 def _attempt_key(path):

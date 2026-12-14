@@ -325,20 +325,6 @@ class _AttrHost:
         return os.path.relpath(path, self.output_folder) if os.path.isabs(path) else path
 
 
-def test_mapping_mojibake_and_dead_links(tmp_path):
-    """mapping.yaml старых Windows-сборок (кириллица, прочитанная как cp1251)
-    чинится; привязки к удалённым попыткам убираются, атлет остаётся."""
-    from athlete_attribution import AthleteAttribution
-    (tmp_path / '0001.mp4').write_bytes(b'')
-    broken = 'Петр'.encode('utf-8').decode('cp1251')
-    with open(tmp_path / 'mapping.yaml', 'w', encoding='utf-8') as f:
-        yaml.dump({broken: ['0001.mp4', '0099.mp4'], 'Anna': ['0099.mp4']}, f,
-                  allow_unicode=True)
-    attr = AthleteAttribution(_AttrHost(tmp_path))
-    attr.load_athlete_mapping()
-    assert attr.athlete_mapping == {'Петр': ['0001.mp4'], 'Anna': []}
-
-
 def test_profile_store_roundtrip(tmp_path):
     from athlete_attribution import AthleteAttribution
     attr = AthleteAttribution(_AttrHost(tmp_path))
@@ -352,21 +338,6 @@ def test_profile_store_roundtrip(tmp_path):
     for k in store:
         np.testing.assert_allclose(loaded[k]['vest'], store[k]['vest'])
         np.testing.assert_allclose(loaded[k]['boat'], store[k]['boat'])
-
-
-def test_registry_banks_cache_invalidated_on_save(tmp_path):
-    from athlete_attribution import AthleteAttribution
-    attr = AthleteAttribution(_AttrHost(tmp_path))
-    assert attr.registry_banks() == {}
-    reg = {'Anna': {'vest': [np.ones(4) * 2], 'boat': [np.ones(18)]}}
-    attr.save_registry(reg)
-    banks = attr.registry_banks()
-    assert list(banks) == ['Anna']
-    np.testing.assert_allclose(np.linalg.norm(banks['Anna']['vest'][0]), 1.0)
-    assert attr.registry_banks() is banks  # кеш между вызовами
-    # новый реестр с диска (новая сессия) читает то же
-    again = AthleteAttribution(_AttrHost(tmp_path))
-    assert list(again.registry_banks()) == ['Anna']
 
 
 def test_entry_zone_roundtrip_and_backward_compat(day_app, tmp_path):

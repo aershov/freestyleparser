@@ -203,16 +203,14 @@ def test_bank_priority_dedup(tmp_path):
     assert set(src.matching_banks()) == {a}
 
 
-def test_matching_banks_compatible_with_attempt_athlete_sim(lib):
-    from athlete_attribution import AthleteAttribution
+def test_matching_banks_compatible_with_group_scores(lib):
+    import athlete_groups as ag
     a = lib.create('A')
     v, b = vec(7, 5)
     lib.add_sample(a, v, b)
-    attr = AthleteAttribution.__new__(AthleteAttribution)
     profile = {'vest': v / np.linalg.norm(v), 'boat': b}
-    sim, reid = attr.attempt_athlete_sim(profile, lib.matching_banks()[a])
-    assert reid == pytest.approx(1.0)
-    assert sim == pytest.approx(1.0)
+    s = ag._group_scores({'members': ['x']}, {'x': profile}, lib.matching_banks(), ag.W_BOAT)
+    assert s[a] == pytest.approx(1.0)
 
 
 def test_migrate_registry_idempotent(tmp_path, lib):

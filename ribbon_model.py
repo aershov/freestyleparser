@@ -25,6 +25,10 @@ import day_athletes as da
 
 CONFIRMED = 'confirmed'
 MAX_MENU_CANDIDATES = 5
+# выброс группы: средняя похожесть на остальных её попыток ниже порога
+# (обычно своя попытка похожа на своих на 0.75-0.90, чужая - на ~0.5)
+OUTLIER_SIM = 0.6
+OUTLIER_MIN_SIZE = 3       # в группе из 2 не понять, кто из двоих лишний
 
 
 def cand_key(file, start):
@@ -67,6 +71,7 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
     'score', 'candidates': [(ключ, имя, похожесть)], 'similar_to':
     (uuid, имя, похожесть) | None, 'maybe': (ключ, имя) | None}]."""
     names = dict(names or {})
+    profiles = ag.comparable(profiles)   # старые профили с банками не сравниваются
     keys = [k for k in keys if k in profiles]
     confirmed = {}
     rest = []
@@ -192,6 +197,10 @@ def best_samples(profiles, members, limit, w_boat=ag.W_BOAT):
     S = ag.sim_matrix(profiles, members, w_boat)
     q = (S.sum(axis=1) - 1.0) / (len(members) - 1)
     order = sorted(range(len(members)), key=lambda i: (-q[i], members[i]))
+    if len(members) >= OUTLIER_MIN_SIZE:
+        # выбросы (возможно, другой человек) в образцы не берутся
+        kept = [i for i in order if q[i] >= OUTLIER_SIM]
+        order = kept or order[:1]
     return [(members[i], round(float(q[i]), 4)) for i in order[:limit]]
 
 
@@ -201,14 +210,18 @@ def sample_source(day_tag, key):
 
 
 def confirm(library, day_data, day_tag, members, profiles, athlete_id, created,
-            limit=None):
+            limit=None, exclude=()):
     """Подтверждение имени группы: лучшие образцы - в библиотеку (с
     source разметки), разметки - confirmed в athletes.yaml дня; если
     атлет создан этим подтверждением - запоминается в day_data
-    ['created_athletes'] (для reset). -> число добавленных образцов."""
+    ['created_athletes'] (для reset). exclude - разметки, которые
+    подтверждаются, но в образцы не идут (выбросы относительно уже
+    подтверждённых попыток атлета). -> число добавленных образцов."""
     import athlete_library as al
     added = 0
-    for k, q in best_samples(profiles, members, limit or al.MAX_SAMPLES):
+    # в библиотеку - только профили текущей версии (track/v1)
+    pool = [m for m in members if m not in set(exclude)]
+    for k, q in best_samples(ag.comparable(profiles), pool, limit or al.MAX_SAMPLES):
         p = profiles[k]
         if library.add_sample(athlete_id, p['vest'], p['boat'], quality=q,
                               source=sample_source(day_tag, k)):
@@ -264,3 +277,140 @@ def transfer_cut(day_data, key, clip_name):
         return False
     day_data['attempts'][clip_name] = a
     return True
+
+
+# === Лента для нарезанных клипов дня ===
+
+def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOAT):
+    """Карточки ленты для нарезанных клипов (attempt_profiles.npz; ключи -
+    имена клипов). Как build_cards, но имя группе без подтверждённых
+    ставится сплошным (auto), только если правило по группам дня
+    (tiles_model.apply_suggestions) уже подписало так все её клипы;
+    иначе - не выше подсказки «Имя?». Состава (отметок) у клипов нет."""
+    cards = build_cards(clips, profiles, day_attempts, banks, names,
+                        selected=None, w_boat=w_boat)
+    for c in cards:
+        if c['level'] != ag.LEVEL_AUTO:
+            continue
+        labels = [(day_attempts or {}).get(m) or {} for m in c['members']]
+        if not all(a.get('athlete') == c['athlete'] and a.get('level') == ag.LEVEL_AUTO
+                   for a in labels):
+            c['level'] = ag.LEVEL_HINT
+    return cards
+
+
+def new_people_cards(cards, min_size=2):
+    """Группы (от min_size попыток) без подтверждённых попыток и без
+    кандидата в библиотеке - новые люди, которых нужно назвать
+    (одиночки - в «Остальных», collapse_rest)."""
+    return [c for c in cards if c['level'] == ag.LEVEL_NONE
+            and len(c['members']) >= min_size]
+
+
+# === Подача карточек: «Остальные», похожие группы, цвет группы ===
+
+# цвета групп (метка на карточке ленты и на плитке разметки)
+GROUP_COLORS = ('#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1',
+                '#6d4c41', '#c0ca33', '#d81b60', '#3949ab', '#00897b', '#f4511e',
+                '#5e35b1', '#7cb342', '#546e7a', '#fdd835')
+
+
+def collapse_rest(cards, min_size=2):
+    """Одиночки (меньше min_size попыток) без уверенного имени (none/hint)
+    сворачиваются в «Остальные»: на 25.08 при пороге 0.89 из 49 групп 29 -
+    одиночки (короткие/нечёткие разметки), реальных атлетов ~10-12.
+    -> (основные карточки, свёрнутые). Номера «Атлет N» - заново: сначала
+    основные, затем свёрнутые."""
+    main, rest = [], []
+    for c in cards:
+        small = len(c['members']) < min_size
+        if small and c['level'] in (ag.LEVEL_NONE, ag.LEVEL_HINT):
+            rest.append(c)
+        else:
+            main.append(c)
+    n = 0
+    for c in main + rest:
+        if c['level'] == ag.LEVEL_NONE:
+            n += 1
+            c['number'] = n
+    return main, rest
+
+
+def nearest_groups(cards, profiles, w_boat=ag.W_BOAT):
+    """Для каждой карточки - ближайшая другая карточка (средняя похожесть
+    попыток двух групп): card['nearest'] = (id другой карточки, похожесть)
+    или None. Чтобы быстро сверить, не один ли это атлет."""
+    keys = [m for c in cards for m in c['members'] if m in profiles]
+    if len(cards) < 2 or not keys:
+        for c in cards:
+            c['nearest'] = None
+        return cards
+    idx = {k: i for i, k in enumerate(keys)}
+    S = ag.sim_matrix(profiles, keys, w_boat)
+    rows = [[idx[m] for m in c['members'] if m in idx] for c in cards]
+    for i, c in enumerate(cards):
+        best = None
+        for j, d in enumerate(cards):
+            if i == j or not rows[i] or not rows[j]:
+                continue
+            s = float(S[np.ix_(rows[i], rows[j])].mean())
+            if best is None or s > best[1]:
+                best = (d['id'], round(s, 4))
+        c['nearest'] = best
+    return cards
+
+
+def assign_colors(cards):
+    """card['color'] по порядку карточек (палитра по кругу)."""
+    for i, c in enumerate(cards):
+        c['color'] = GROUP_COLORS[i % len(GROUP_COLORS)]
+    return cards
+
+
+def member_index(cards):
+    """{ключ разметки: карточка} - для метки на плитке разметки."""
+    return {m: c for c in cards for m in c['members']}
+
+
+def outliers(profiles, members, others, threshold=OUTLIER_SIM, w_boat=ag.W_BOAT):
+    """Попытки группы members, не похожие на остальных её попыток
+    (средняя похожесть < threshold), - возможно, другой человек.
+    others - {метка: [ключи]} других групп/атлетов: с какой из них выброс
+    схож больше, чем со своими. -> {ключ: (своя похожесть, метка | None,
+    похожесть на неё | None)}."""
+    profiles = ag.comparable(profiles)
+    members = [m for m in members if m in profiles]
+    if len(members) < OUTLIER_MIN_SIZE:
+        return {}
+    other = {lab: [k for k in ks if k in profiles and k not in members]
+             for lab, ks in (others or {}).items()}
+    other = {lab: ks for lab, ks in other.items() if ks}
+    keys = members + [k for ks in other.values() for k in ks]
+    idx = {k: i for i, k in enumerate(keys)}
+    S = ag.sim_matrix(profiles, keys, w_boat)
+    mi = [idx[m] for m in members]
+    out = {}
+    for m in members:
+        i = idx[m]
+        own = float((S[i, mi].sum() - 1.0) / (len(mi) - 1))
+        if own >= threshold:
+            continue
+        best = None
+        for lab, ks in other.items():
+            s = float(S[i, [idx[k] for k in ks]].mean())
+            if s > own and (best is None or s > best[1]):
+                best = (lab, round(s, 4))
+        out[m] = (round(own, 4), best[0] if best else None, best[1] if best else None)
+    return out
+
+
+def card_outliers(cards, profiles, w_boat=ag.W_BOAT):
+    """Выбросы подтверждённых карточек: card['outliers'] = {ключ: (своя
+    похожесть, id карточки, на которую похож больше | None, похожесть)}."""
+    for c in cards:
+        c['outliers'] = {}
+        if c['level'] != CONFIRMED or len(c['members']) < OUTLIER_MIN_SIZE:
+            continue
+        others = {d['id']: d['members'] for d in cards if d is not c}
+        c['outliers'] = outliers(profiles, c['members'], others, w_boat=w_boat)
+    return cards

@@ -108,12 +108,6 @@ def test_fmt_eta():
     assert f(-3) == '~0 с'
 
 
-def test_short():
-    f = A.FreestyleParserApp._short
-    assert f('Анна', 16) == 'Анна'
-    assert f('x' * 20, 5) == 'xxxx…'
-
-
 @pytest.mark.parametrize('value, rate', [
     ('96/1', 96.0), ('30000/1001', 30000 / 1001), ('24.0', 24.0),
     ('0/0', 0.0), ('garbage', 0.0), (None, 0.0),
@@ -149,8 +143,8 @@ def test_repair_mojibake(broken, fixed):
     assert AthleteAttribution.repair_mojibake(broken) == fixed
 
 
-def test_attempt_athlete_sim_prefers_matching_sample():
-    attr = AthleteAttribution(app=None)
+def test_group_score_prefers_matching_sample():
+    import athlete_groups as ag
     vest = np.zeros(8)
     vest[0] = 1.0
     boat = np.zeros(18)
@@ -160,8 +154,9 @@ def test_attempt_athlete_sim_prefers_matching_sample():
     other[1] = 1.0
     bank_same = {'vest': [other, vest], 'boat': [boat, boat]}  # max по сэмплам
     bank_other = {'vest': [other], 'boat': [np.roll(boat, 9)]}
-    s_same = attr.attempt_athlete_sim(profile, bank_same)[0]
-    s_other = attr.attempt_athlete_sim(profile, bank_other)[0]
+    g, P = {'members': ['x']}, {'x': profile}
+    s = ag._group_scores(g, P, {'same': bank_same, 'other': bank_other}, ag.W_BOAT)
+    s_same, s_other = s['same'], s['other']
     assert s_same == pytest.approx(1.0)
     assert s_other < s_same
 

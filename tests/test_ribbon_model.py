@@ -20,7 +20,7 @@ def _prof(base, k, boat_bin):
     v = base + 0.25 * np.random.default_rng(1000 + k).normal(size=DIM) / np.sqrt(DIM)
     b = np.zeros(18)
     b[boat_bin] = 1.0
-    return {'vest': v / np.linalg.norm(v), 'boat': b}
+    return {'vest': v / np.linalg.norm(v), 'boat': b, 'version': 'track/v1'}
 
 
 @pytest.fixture
@@ -210,3 +210,47 @@ def test_reset_keeps_created_athlete_still_used(tmp_path, day):
     assert data['created_athletes'] == [new]
     # без library - только снятие подтверждения
     assert rm.reset(data, a_keys[2:]) == (0, [])
+
+
+def test_outliers_find_other_person(day):
+    """В подтверждённого A попали две разметки B - это выбросы,
+    похожие на B больше, чем на A."""
+    *_, profiles, truth, keys = day
+    a_keys = [k for k in keys if truth[k] == 'A']
+    b_keys = [k for k in keys if truth[k] == 'B']
+    c_keys = [k for k in keys if truth[k] == 'C']
+    mixed = a_keys + b_keys[:2]
+    out = rm.outliers(profiles, mixed, {'B': b_keys[2:], 'C': c_keys})
+    assert sorted(out) == sorted(b_keys[:2])
+    own, label, sim = out[b_keys[0]]
+    assert own < rm.OUTLIER_SIM and label == 'B' and sim > own
+    # чистая группа и группа из 2 - без выбросов
+    assert rm.outliers(profiles, a_keys, {'B': b_keys}) == {}
+    assert rm.outliers(profiles, a_keys[:1] + b_keys[:1], {}) == {}
+
+
+def test_card_outliers_only_confirmed(day):
+    *_, profiles, truth, keys = day
+    a_keys = [k for k in keys if truth[k] == 'A']
+    b_keys = [k for k in keys if truth[k] == 'B']
+    cards = [{'id': 'athlete:a', 'members': a_keys + b_keys[:1], 'level': rm.CONFIRMED},
+             {'id': 'group:b', 'members': b_keys[1:], 'level': ag.LEVEL_NONE}]
+    rm.card_outliers(cards, profiles)
+    assert list(cards[0]['outliers']) == [b_keys[0]]
+    assert cards[0]['outliers'][b_keys[0]][1] == 'group:b'
+    assert cards[1]['outliers'] == {}
+
+
+def test_samples_skip_outliers(tmp_path, day):
+    *_, profiles, truth, keys = day
+    a_keys = [k for k in keys if truth[k] == 'A']
+    b_keys = [k for k in keys if truth[k] == 'B']
+    best = rm.best_samples(profiles, a_keys + b_keys[:1], 10)
+    assert b_keys[0] not in [k for k, _ in best] and len(best) == len(a_keys)
+    lib = AthleteLibrary(str(tmp_path / 'app'))
+    anna = lib.create('Анна')
+    data = {'attempts': {}}
+    added = rm.confirm(lib, data, 'day1', a_keys[:3], profiles, anna, False,
+                       exclude=[a_keys[0]])
+    assert added == 2
+    assert data['attempts'][a_keys[0]]['status'] == rm.CONFIRMED

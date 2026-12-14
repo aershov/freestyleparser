@@ -50,22 +50,21 @@ def _banks(bases, names, boat=None):
     return out
 
 
-def test_sim_matches_attempt_athlete_sim(day):
-    from athlete_attribution import AthleteAttribution as AA
+def test_sim_formula(day):
+    """(1 - w) * cos + w * [лодка того же цвета ±1 бин]; симметрично."""
     _, profiles, _ = day
-    aa = AA.__new__(AA)
-    aa.W_REID, aa.W_BOAT = 1 - ag.W_BOAT, ag.W_BOAT
     names = sorted(profiles)
     S = ag.sim_matrix(profiles, names)
     for i, a in enumerate(names[:5]):
         for j, b in enumerate(names[:5]):
             if i == j:
                 continue
-            ab = aa.attempt_athlete_sim(profiles[a], {'vest': [profiles[b]['vest']],
-                                                      'boat': [profiles[b]['boat']]})[0]
-            ba = aa.attempt_athlete_sim(profiles[b], {'vest': [profiles[a]['vest']],
-                                                      'boat': [profiles[a]['boat']]})[0]
-            assert S[i, j] == pytest.approx((ab + ba) / 2)
+            va, vb = profiles[a]['vest'], profiles[b]['vest']
+            cos = float(va @ vb / np.linalg.norm(va) / np.linalg.norm(vb))
+            ta, tb = int(np.argmax(profiles[a]['boat'])), int(np.argmax(profiles[b]['boat']))
+            d = min(abs(ta - tb), 18 - abs(ta - tb))
+            expected = (1 - ag.W_BOAT) * cos + ag.W_BOAT * (d <= 1)
+            assert S[i, j] == pytest.approx(expected)
 
 
 def test_groups_by_athlete(day):

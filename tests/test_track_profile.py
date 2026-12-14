@@ -213,17 +213,6 @@ def test_old_profile_store_has_no_version(tmp_path):
     assert 'version' not in st['a.mp4']
 
 
-def test_segment_profiles_version_roundtrip(tmp_path):
-    from athlete_attribution import AthleteAttribution
-    aa = AthleteAttribution(_App(tmp_path))
-    aa.segment_profiles = {'f#0': {'vest': np.zeros(1664), 'boat': np.zeros(18),
-                                   'version': 'track/v1'}}
-    aa.save_segment_profiles()
-    aa2 = AthleteAttribution(_App(tmp_path))
-    aa2.load_segments()
-    assert aa2.segment_profiles['f#0']['version'] == 'track/v1'
-
-
 def test_weights():
-    from athlete_attribution import AthleteAttribution
-    assert (AthleteAttribution.W_REID, AthleteAttribution.W_BOAT) == (0.85, 0.15)
+    import athlete_groups as ag
+    assert ag.W_BOAT == 0.15

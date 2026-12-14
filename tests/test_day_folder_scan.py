@@ -75,7 +75,6 @@ class _Host(D.DayFilesMixin):
         self.output_folder = str(folder)
         self.selected_files = list(files)
         self.candidates = []
-        self.athlete_segments = []
         self.logs = []
 
     def log(self, msg, level=None):
@@ -194,10 +193,8 @@ def test_processed_broken_or_foreign(tmp_path, text):
     assert set(host._load_processed()) == {'CAM1.MTS|3'}
 
 
-def test_file_is_done_by_candidates_and_segments(tmp_path):
+def test_file_is_done_by_candidates(tmp_path):
     host = _Host(tmp_path, [])
     host.candidates = [{'file': '/v/CAM1.MTS'}]
-    host.athlete_segments = [{'file': '/v/CAM2.MTS'}]
     assert host._file_is_done('CAM1.MTS')
-    assert host._file_is_done('CAM2.MTS')
-    assert not host._file_is_done('CAM3.MTS')
+    assert not host._file_is_done('CAM2.MTS')

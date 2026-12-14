@@ -22,12 +22,12 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CODE_FILES = ["app.py", "Components.py", "utils.py", "splitter.py",
+CODE_FILES = ["app.py", "utils.py", "splitter.py",
               "attempts_v2.py", "athlete_attribution.py", "player.py",
               "day_files.py", "processing_ui.py", "attempts_grid.py",
               "scan_marks.py", "processing_run.py", "diagnostics.py", "window_ui.py",
               "attempt_media.py", "app_settings.py",
-              "athletes_ui.py", "athletes_ribbon.py"]
+              "athletes_ribbon.py", "athletes_tiles.py", "athletes_window.py"]
 EN = os.path.join(ROOT, "locales", "en.json")
 RU = os.path.join(ROOT, "locales", "ru.json")
 

@@ -7,14 +7,12 @@
 Методы приложения - в AttemptsGridMixin (FreestyleParserApp наследует
 его). Mixin опирается на атрибуты и методы приложения: output_folder,
 attempts_canvas/attempts_scrollable_frame, selected_attempts,
-attempt_checkboxes, attempt_ratings, active_rating_filters, filter_var,
+attempt_checkboxes, attempt_ratings, active_rating_filters,
 log, _attach_tooltip, _start_worker, _after_worker_ui, processing и др.
 
-Блоки под сеткой - кандидаты ручного режима и сегменты скана
-(_render_pending_candidates, _render_scan_segments) -
-в scan_marks.py; атрибуция атлетов на плитке (_tile_sims, _build_attr_row,
-_attribution_tip, drag-n-drop на атлета, контекстное меню привязки)
-остаётся в app.py: здесь только их вызовы.
+Блоки под сеткой - лента «Атлеты дня» (athletes_ribbon.py) и
+кандидаты ручного режима (_render_pending_candidates, scan_marks.py);
+атлеты на плитке и фильтры по атлетам - athletes_tiles.py.
 """
 
 import logging
@@ -103,6 +101,9 @@ class AttemptsGridMixin:
         self._attach_tooltip(self.delete_button,
                              i18n.tr("Удалить выбранные попытки\n(видео и превью-файлы)"))
 
+        # Фильтры по атлетам (2.x, при «Узнавать атлетов»)
+        self._build_athletes_filter_bar()
+
         # Кнопка нарезки выбранных кандидатов создаётся в заголовке блока
         # разметок (рядом с ☑/☐/🧹) при отрисовке сетки - см. _make_cut_button.
 
@@ -184,8 +185,26 @@ class AttemptsGridMixin:
         for widget in self.attempts_scrollable_frame.winfo_children():
             widget.destroy()
         self._attempt_labels = {}
-        self._attempt_attr_frames = {}
         self._rating_buttons = {}
+
+        # атлеты дня (2.x): привязки athletes.yaml и строка фильтров
+        self._tiles_day = None
+        if self._athletes_on() and self.output_folder and os.path.isdir(self.output_folder):
+            try:
+                self._tiles_day = self._load_day_athletes()
+                all_names = sorted(f for f in os.listdir(self.output_folder)
+                                   if f.endswith('.mp4'))
+                self._render_athletes_filter_bar(all_names, self._tiles_day)
+            except Exception as e:
+                self.log(i18n.tr("Ошибка подписи атлета: {err}", err=e), logging.WARNING)
+        else:
+            self._render_athletes_filter_bar([], None)
+
+        # вид «Группы дня» (клипы, сгруппированные по атлету) вместо сетки
+        if getattr(self, '_clips_view', None) and self._tiles_day is not None:
+            self._render_clips_view(self._attempts_cols_current)
+            return
+        self._clips_view = None
 
         # Получаем отфильтрованные попытки
         filtered_files = self.get_filtered_attempts()
@@ -225,26 +244,23 @@ class AttemptsGridMixin:
             if attempt not in self.attempt_ratings:
                 self.attempt_ratings[attempt] = {'up': False, 'down': False}
 
-        # контекст атрибуции - один раз на обновление; похожести считаются
-        # лениво при создании плитки
-        try:
-            store = self._load_profile_store()
-            banks = self._athlete_banks(store) if store else {}
-        except Exception:
-            store, banks = {}, {}
+        # профили попыток (кандидаты имён на плитках) - один раз на обновление
+        store = {}
+        if self._tiles_day is not None:
+            try:
+                store = self._load_profile_store()
+            except Exception:
+                store = {}
         self._start_tile_render(attempts, max_cols, top_px, view_h,
-                                lambda a, r, c: self._make_attempt_tile(
-                                    a, r, c, store, banks))
+                                lambda a, r, c: self._make_attempt_tile(a, r, c, store))
 
-        # блоки под сеткой (кандидаты, сегменты скана) - каждый
-        # начинается со следующего свободного ряда
-        # лента «Атлеты дня» (2.x) - над разметками, если включена
+        # блоки под сеткой: лента «Атлеты дня» (2.x, если включена) и
+        # разметки - каждый со следующего свободного ряда
         ribbon_row = self._render_athletes_ribbon(row + 1, max_cols)
-        pending, next_row = self._render_pending_candidates(ribbon_row, max_cols)
-        segs = self._render_scan_segments(next_row, max_cols)
+        pending, _next_row = self._render_pending_candidates(ribbon_row, max_cols)
 
-        # подсказка для пустой панели: ни попыток, ни кандидатов, ни сегментов
-        if not attempts and not pending and not segs:
+        # подсказка для пустой панели: ни попыток, ни кандидатов
+        if not attempts and not pending:
             hint = tk.Label(self.attempts_scrollable_frame,
                             text=i18n.tr("Здесь появятся попытки после обработки\n"
                                          "Выберите файлы, нарисуйте область интереса "
@@ -253,7 +269,7 @@ class AttemptsGridMixin:
                             font=('Arial', 10))
             hint.grid(row=0, column=0, columnspan=max_cols, pady=30)
 
-    def _make_attempt_tile(self, attempt, row, col, store, banks):
+    def _make_attempt_tile(self, attempt, row, col, store):
         """Одна плитка нарезанной попытки в сетке (row, col)."""
         # Создаем фрейм для превью
         frame = tk.Frame(self.attempts_scrollable_frame)
@@ -314,24 +330,12 @@ class AttemptsGridMixin:
             self.update_rating_button_style(up_button, down_button, self.attempt_ratings[attempt])
 
             # Добавляем обработчики событий
-            label.bind('<Button-1>', lambda e, a=attempt: self.on_attempt_drag_start(e, a))
             label.bind('<Double-Button-1>', lambda e, a=attempt: self.on_attempt_double_click(e, a))
 
-            # Статус атрибуции: подтверждено / авто / нет + быстрые действия
             self._attempt_labels[attempt] = label
-            assigned_athlete = next((ath for ath, files in self.athlete_mapping.items()
-                                     if attempt in files), None)
-            srt = self._tile_sims(attempt, store, banks)
-            self._build_attr_row(frame, attempt, srt)
-
-            # tooltip: кандидаты атрибуции с процентами
-            tip = self._attribution_tip(attempt, assigned_athlete, srt)
-            if tip:
-                self._bind_tooltip(label, tip)
-            label.bind('<ButtonRelease-1>', lambda e, a=attempt: self.on_attempt_drag_end(e, a))
-
-            # Добавляем контекстное меню
-            label.bind('<Button-3>', lambda e, a=attempt: self.show_attempt_context_menu(e, a))
+            if getattr(self, '_tiles_day', None) is not None:
+                # 2.x: ярлык атлета из athletes.yaml дня
+                self._build_tile_athlete(frame, attempt, self._tiles_day, store)
 
         except Exception as e:
             self.log(i18n.tr("Ошибка при создании превью для {attempt}: {err}", attempt=attempt, err=str(e)))
@@ -632,11 +636,11 @@ class AttemptsGridMixin:
     # === Удаление ===
 
     def _delete_attempt_files(self, names):
-        """Фактическое удаление попыток: клипы, превью, маппинг, авто-привязки,
+        """Фактическое удаление попыток: клипы, превью, подписи атлетов,
         рейтинги, профили. Без диалогов и пересборки UI. Возвращает число
         реально удалённых попыток (исходники и ошибки - пропуск)."""
-        changed_assign = False
         deleted = 0
+        removed = []
         for attempt in names:
             video_path = os.path.join(self.output_folder, attempt)
             if self._is_source_video(video_path):
@@ -654,11 +658,7 @@ class AttemptsGridMixin:
             except Exception as e:
                 self.log(i18n.tr("Ошибка при удалении {attempt}: {err}", attempt=attempt, err=str(e)), logging.ERROR)
                 continue
-            for athlete_name, attempts_list in self.athlete_mapping.items():
-                if attempt in attempts_list:
-                    attempts_list.remove(attempt)
-            if self.attempt_assignments.pop(attempt, None) is not None:
-                changed_assign = True
+            removed.append(attempt)
             self.attempt_ratings.pop(attempt, None)
             self.selected_attempts.discard(attempt)
             profile_store = self._load_profile_store()
@@ -667,8 +667,8 @@ class AttemptsGridMixin:
                 self._save_profile_store(profile_store)
             deleted += 1
             self.log(i18n.tr("Удален файл: {attempt}", attempt=attempt))
-        if changed_assign:
-            self._save_assignments()
+        if removed:
+            self._prune_day_athletes(removed)
         # точка продолжения больше не соответствует содержимому папки
         # (номера попыток удалены) - сбрасываем, иначе следующий прогон
         # продолжит нумерацию с несуществующих номеров
@@ -681,21 +681,18 @@ class AttemptsGridMixin:
         if self._warn_if_busy():
             return False
         self._delete_attempt_files([attempt])
-        self.save_athlete_mapping()
         self.save_ratings()
         self.update_attempt_thumbnails()
-        self.update_athlete_list()
         return True
 
     def delete_selected_attempts(self):
-        """Удаляет выбранные попытки, сегменты скана и ненарезанных кандидатов."""
+        """Удаляет выбранные попытки и ненарезанных кандидатов."""
         if self._warn_if_busy():
             return
-        seg_keys = set(getattr(self, 'selected_segments', set()) or ())
         with self._candidates_lock:
             sel_cands = [c for c in self.candidates
                          if c['status'] == 'pending' and c.get('selected')]
-        if not self.selected_attempts and not seg_keys and not sel_cands:
+        if not self.selected_attempts and not sel_cands:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Не выбрано ни одной попытки для удаления"))
             return
 
@@ -703,8 +700,6 @@ class AttemptsGridMixin:
         parts = []
         if self.selected_attempts:
             parts.append(i18n.tr("попыток: {n}", n=len(self.selected_attempts)))
-        if seg_keys:
-            parts.append(i18n.tr("разметок (с атлетами): {n}", n=len(seg_keys)))
         if sel_cands:
             parts.append(i18n.tr("разметок (ручной скан): {n}", n=len(sel_cands)))
         result = messagebox.askyesno(
@@ -715,26 +710,6 @@ class AttemptsGridMixin:
             names = list(self.selected_attempts)
             deleted = self._delete_attempt_files(names)
             self.selected_attempts.clear()
-
-            # выбранные сегменты скана: из списка, профилей и превью
-            seg_deleted = 0
-            if seg_keys:
-                for seg in list(self.athlete_segments):
-                    if seg.get('key') not in seg_keys:
-                        continue
-                    seg_deleted += 1
-                    jpg = self._segment_thumb_path(seg)
-                    if os.path.exists(jpg):
-                        try:
-                            os.remove(jpg)
-                        except OSError:
-                            pass
-                    self._segment_profiles.pop(seg.get('key'), None)
-                    self.athlete_segments.remove(seg)
-                self.selected_segments.clear()
-                self._save_segments()
-                self._save_segment_profiles()
-                self.need_update_segments = True
 
             # выбранные ненарезанные кандидаты ручного скана
             if sel_cands:
@@ -754,8 +729,7 @@ class AttemptsGridMixin:
                 self.update_cut_button_state()
                 self.log(i18n.tr("Удалено разметок: {n}", n=len(sel_cands)))
 
-            # Сохраняем почищенные маппинг и рейтинги
-            self.save_athlete_mapping()
+            # Сохраняем почищенные рейтинги
             self.save_ratings()
 
             # Обновляем счетчик
@@ -763,15 +737,12 @@ class AttemptsGridMixin:
 
             # Обновляем интерфейс
             self.update_attempt_thumbnails()
-            self.update_athlete_list()
 
             # итог по факту: удалённые попытки (без пропущенных исходников),
             # разметки - теми же частями, что в подтверждении
             done = []
             if names:
                 done.append(i18n.tr("попыток: {n}", n=deleted))
-            if seg_keys:
-                done.append(i18n.tr("разметок (с атлетами): {n}", n=seg_deleted))
             if sel_cands:
                 done.append(i18n.tr("разметок (ручной скан): {n}", n=len(sel_cands)))
             msg = i18n.tr("Удалено:\n{parts}", parts='\n'.join(done))
@@ -876,22 +847,6 @@ class AttemptsGridMixin:
 
     # === Фильтры ===
 
-    def set_filter(self, filter_name):
-        """Устанавливает фильтр и обновляет отображение"""
-        self.filter_var.set(filter_name)
-
-        # Обновляем визуальное состояние всех атлетов
-        for widget in self.athlete_widgets:
-            widget.set_selected(widget.name == filter_name)
-
-        # Обновляем отображение попыток
-        self.update_attempt_thumbnails()
-
-        # Обновляем список атлетов
-        self.update_athlete_list()
-
-        self.log(i18n.tr("Установлен фильтр: {filter}", filter=filter_name))
-
     def get_filtered_attempts(self):
         """Возвращает отфильтрованный список попыток"""
         if not os.path.exists(self.output_folder):
@@ -900,31 +855,8 @@ class AttemptsGridMixin:
         files = [f for f in os.listdir(self.output_folder) if f.endswith(".mp4")]
         files = [os.path.join(self.output_folder, f) for f in files]
 
-        # Применяем фильтр по атлетам (mapping хранит базовые имена файлов,
-        # сравниваем по basename; во всех ветках возвращаем полные пути)
-        if self.filter_var.get() == i18n.tr("Все"):
-            filtered_files = files
-        elif self.filter_var.get() == i18n.tr("Неизвестно"):
-            assigned = {os.path.basename(a)
-                        for atts in self.athlete_mapping.values() for a in atts}
-            filtered_files = [f for f in files
-                              if os.path.basename(f) not in assigned]
-        elif self.filter_var.get() == i18n.tr("На подтверждение"):
-            # нет привязки вообще + авто-привязки (провизорные)
-            assigned = {os.path.basename(a)
-                        for atts in self.athlete_mapping.values() for a in atts}
-            filtered_files = [f for f in files
-                              if os.path.basename(f) in self.attempt_assignments
-                              or os.path.basename(f) not in assigned]
-        else:
-            athlete = self.filter_var.get()
-            # подтверждённые + неподтверждённые с предложенной авто-детекцией
-            names = list(self.athlete_mapping.get(athlete, []))
-            names += [n for n, a in self.attempt_assignments.items()
-                      if a.get('athlete') == athlete and n not in names]
-            filtered_files = [os.path.join(self.output_folder, a)
-                              for a in sorted(set(names))
-                              if os.path.exists(os.path.join(self.output_folder, a))]
+        # 2.x: фильтр по атлетам дня (athletes.yaml)
+        filtered_files = self._filter_by_athletes(files)
 
         # Применяем фильтры по рейтингу
         if self.active_rating_filters:
@@ -948,11 +880,6 @@ class AttemptsGridMixin:
 
     def on_attempt_double_click(self, event, attempt):
         """Обработчик двойного клика по попытке"""
-        # Отменяем таймер перетаскивания
-        if hasattr(self, 'drag_timer'):
-            self.root.after_cancel(self.drag_timer)
-            delattr(self, 'drag_timer')
-
         # Встроенный видеоплеер с начала попытки
         self.show_attempt_video(attempt)
 

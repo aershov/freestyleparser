@@ -608,6 +608,7 @@ class _Detector:
         # для всех режимов); сравниваем в нормированных координатах сэмпла
         self.thumb_dist = None
         self.thumb_t = None
+        self.thumb_box = None   # рамка атлета на кадре превью (доли полного кадра)
         self.thumb_frame = None
         self.roi_center_norm = self._roi_center_norm(roi)
         # профиль атлета зоны по треку (athletes_enabled): process_video
@@ -635,6 +636,26 @@ class _Detector:
             left, top, right, bottom = roi
             return left + fx * (right - left) / 100.0, top + fy * (bottom - top) / 100.0
         return fx, fy
+
+    def _full_box(self, box):
+        """Нормированная рамка сэмпла -> доли полного кадра (для кропа
+        атлета на превью в родном разрешении)."""
+        if box is None:
+            return None
+        x1, y1 = self._to_full_pct(box[0], box[1], 1.0, 1.0)
+        x2, y2 = self._to_full_pct(box[2], box[3], 1.0, 1.0)
+        return [round(x1 / 100.0, 4), round(y1 / 100.0, 4),
+                round(x2 / 100.0, 4), round(y2 / 100.0, 4)]
+
+    @staticmethod
+    def _with_thumb_box(callback, box):
+        if box is None:
+            return callback
+
+        def cb(attempt, _cb=callback, _b=box):
+            attempt.thumb_box = _b
+            return _cb(attempt)
+        return cb
 
     def _unit_in_zone(self, box, fw, fh):
         """Лодка атлета (низ-центр рамки, пиксели сэмпла) в зоне входа?"""
@@ -802,6 +823,9 @@ class _Detector:
             if self.thumb_dist is None or d < self.thumb_dist:
                 self.thumb_dist = d
                 self.thumb_t = current_sec
+                self.thumb_box = self._full_box(
+                    (best_person_box_np[0] / fw, best_person_box_np[1] / fh,
+                     best_person_box_np[2] / fw, best_person_box_np[3] / fh))
                 self.thumb_frame = small_frame_original
 
             # Обновляем лучший кадр для превью (приоритет к person)
@@ -943,6 +967,7 @@ class _Detector:
             def callback(attempt, _cb=self.callback, _p=profile):
                 attempt.profile = _p
                 return _cb(attempt)
+        callback = self._with_thumb_box(callback, self.thumb_box)
         result, self.attempt_number = _finalize_attempt(
             self.attempt_number, start_time, end_time, end_limit,
             self.person_bbox, self.base_frame, self.best_frame, self.person_frame,
@@ -956,6 +981,7 @@ class _Detector:
             self.person_bbox = None
             self.thumb_dist = None
             self.thumb_t = None
+            self.thumb_box = None
             self.thumb_frame = None
         return result
 
@@ -1125,6 +1151,7 @@ class _MultiDetector(_Detector):
             def callback(attempt, _cb=callback, _p=profile):
                 attempt.profile = _p
                 return _cb(attempt)
+        callback = self._with_thumb_box(callback, self._full_box(getattr(tr, 'thumb_box', None)))
         result, self.attempt_number = _finalize_attempt(
             self.attempt_number, tr.start_time, end_time, end_limit,
             tr.person_bbox, self.base_frame, tr.best_frame, tr.person_frame,
@@ -1537,9 +1564,6 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     _kf_prefetch_cleanup()
 
 
-# Атрибутика атлетов вынесена в athlete_attribution.py (алиас для
-# совместимости: process_video_athletes и старый код ссылаются на имя)
-from athlete_attribution import AthleteZoneProfiler as _AthleteZoneProfiler  # noqa: E402,F401
 # профиль попытки - по треку главного атлета (track_profile.py)
 import track_profile as _track_profile  # noqa: E402
 from track_profile import TrackZoneProfiler as _TrackZoneProfiler  # noqa: E402

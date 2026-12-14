@@ -278,6 +278,23 @@ class ProcessingBlocksMixin:
         self.check_size_filter.grid(row=4 + (adv_i + 1) // 2, column=0,
                                     columnspan=4, sticky='w', pady=1)
         self._advanced_param_widgets.append(self.check_size_filter)
+        # --- Узнавать атлетов (2.x): видна всегда, под «Дополнительно» ---
+        self.athletes_enabled_var = tk.BooleanVar(
+            value=bool(self.processing_params.get('athletes_enabled', 0.0)))
+        self.check_athletes_enabled = tk.Checkbutton(
+            self.params_grid, text=i18n.tr("Узнавать атлетов"),
+            variable=self.athletes_enabled_var,
+            command=self._on_athletes_enabled_toggle)
+        self.check_athletes_enabled.grid(row=20, column=0, columnspan=4,
+                                         sticky='w', pady=1)
+        self._attach_tooltip(
+            self.check_athletes_enabled,
+            i18n.tr("Запоминает внешность атлетов на этом компьютере, чтобы\n"
+                    "подписывать попытки. Ничего не отправляется в интернет.\n\n"
+                    "Скан разметок запоминает внешность атлета каждой\n"
+                    "разметки; над разметками появляется лента «Атлеты дня»:\n"
+                    "попытки сгруппированы по атлетам, группу можно назвать\n"
+                    "и отметить для нарезки целиком."))
         self._attach_tooltip(
             self.check_split_athletes,
             i18n.tr("Если на споте несколько атлетов (второй зашёл, пока\n"
@@ -674,6 +691,15 @@ class ProcessingBlocksMixin:
         else:
             self.log(i18n.tr("Режим слоумо выключен."))
 
+    def _on_athletes_enabled_toggle(self):
+        """«Узнавать атлетов»: параметр дня (processing.yaml) и лента
+        «Атлеты дня» над разметками - сразу, без запуска скана."""
+        self.processing_params['athletes_enabled'] = \
+            1.0 if self.athletes_enabled_var.get() else 0.0
+        if getattr(self, 'output_folder', None):
+            self.save_processing_config()
+        self.need_update_attempts = True
+
     def _sync_params_from_ui(self):
         """Считывает значения параметров из UI в processing_params"""
         for key, var in self.param_vars.items():
@@ -692,6 +718,9 @@ class ProcessingBlocksMixin:
         if getattr(self, 'size_filter_var', None) is not None:
             self.processing_params['size_filter'] = \
                 1.0 if self.size_filter_var.get() else 0.0
+        if getattr(self, 'athletes_enabled_var', None) is not None:
+            self.processing_params['athletes_enabled'] = \
+                1.0 if self.athletes_enabled_var.get() else 0.0
 
     def _sync_ui_from_params(self):
         """Обновляет UI из processing_params"""
@@ -705,6 +734,9 @@ class ProcessingBlocksMixin:
                 bool(self.processing_params.get('split_athletes', 1.0)))
         if getattr(self, 'size_filter_var', None) is not None:
             self.size_filter_var.set(bool(self.processing_params.get('size_filter', 1.0)))
+        if getattr(self, 'athletes_enabled_var', None) is not None:
+            self.athletes_enabled_var.set(
+                bool(self.processing_params.get('athletes_enabled', 0.0)))
 
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""

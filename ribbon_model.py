@@ -1,0 +1,266 @@
+"""Модель ленты «Атлеты дня» (режим «Сканирование попыток», линия 2.x):
+карточки атлетов/групп над разметками скана, без tkinter и строк UI.
+
+Разметки (кандидаты скана) с профилем атлета (candidate_profiles.npz):
+- подтверждённые (athletes.yaml дня, ключ разметки «исходник@начало») -
+  одна карточка на атлета библиотеки (две группы с одним именем = одна
+  карточка);
+- остальные группируются athlete_groups.group_attempts, каждой группе -
+  имя из библиотеки/банков (suggest_names: auto/hint/none), подсказка
+  «как у группы X» (next_group_hint) и список кандидатов для меню.
+Состав тренировки = имена карточек с включённым чекбоксом
+(подтверждённые и узнанные auto): пока ни одна карточка с именем не
+отмечена, кандидаты - вся библиотека.
+
+При нарезке подтверждение переносится с ключа разметки на имя клипа
+(transfer_cut).
+"""
+
+import os
+
+import numpy as np
+
+import athlete_groups as ag
+import day_athletes as da
+
+CONFIRMED = 'confirmed'
+MAX_MENU_CANDIDATES = 5
+
+
+def cand_key(file, start):
+    """Ключ разметки: имя исходника + начало (как
+    AthleteAttribution.candidate_profile_key)."""
+    return f"{os.path.basename(str(file))}@{float(start):.2f}"
+
+
+def is_cand_key(key):
+    return '@' in str(key)
+
+
+# === Карточки ===
+
+def _representative(profiles, members, w_boat=ag.W_BOAT):
+    if len(members) == 1:
+        return members[0]
+    S = ag.sim_matrix(profiles, members, w_boat)
+    return members[int(np.argmax(S.sum(axis=1)))]
+
+
+def _bank_name(banks, names, key):
+    if key in names:
+        return names[key]
+    b = banks.get(key)
+    return b.get('name') if b else str(key)
+
+
+def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
+                threshold=ag.GROUP_THRESHOLD, w_boat=ag.W_BOAT):
+    """Карточки ленты.
+
+    keys - ключи разметок (по порядку сетки); profiles - {ключ: профиль}
+    (разметки без профиля в ленту не попадают); day_attempts -
+    athletes.yaml['attempts']; banks - AthleteLibrary.matching_banks();
+    names - {uuid: имя} локальных атлетов; selected - ключи отмеченных
+    разметок (для состава; None - состав не ограничен).
+    -> [{'id', 'members', 'representative', 'athlete', 'level'
+    ('confirmed'|'auto'|'hint'|'none'), 'name', 'number' (для «Атлет N»),
+    'score', 'candidates': [(ключ, имя, похожесть)], 'similar_to':
+    (uuid, имя, похожесть) | None, 'maybe': (ключ, имя) | None}]."""
+    names = dict(names or {})
+    keys = [k for k in keys if k in profiles]
+    confirmed = {}
+    rest = []
+    for k in keys:
+        a = (day_attempts or {}).get(k) or {}
+        if a.get('status') == CONFIRMED and a.get('athlete'):
+            confirmed.setdefault(a['athlete'], []).append(k)
+        else:
+            rest.append(k)
+
+    cards = []
+    for aid, members in confirmed.items():
+        cards.append({'id': f'athlete:{aid}', 'members': members,
+                      'representative': _representative(profiles, members, w_boat),
+                      'athlete': aid, 'level': CONFIRMED,
+                      'name': _bank_name(banks, names, aid), 'number': None,
+                      'score': None, 'candidates': [], 'similar_to': None,
+                      'maybe': None})
+    cards.sort(key=lambda c: (-len(c['members']), str(c['name']).casefold()))
+
+    sub = {k: profiles[k] for k in rest}
+    groups = ag.group_attempts(sub, threshold, w_boat)
+    free = ag.suggest_names(groups, sub, banks, w_boat=w_boat)
+    roster = roster_of(cards, groups, free, selected)
+    sugg = ag.suggest_names(groups, sub, banks, roster=roster, w_boat=w_boat) \
+        if roster else free
+    group_cards = []
+    by_auto = {}
+    for g, s, f in zip(groups, sugg, free):
+        # меню - кандидаты из всей библиотеки (выбор за пользователем);
+        # состав влияет только на подпись
+        scores = ag._group_scores(g, sub, banks, w_boat)
+        ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_MENU_CANDIDATES]
+        hint = ag.next_group_hint(confirmed, g, profiles, w_boat) if confirmed else None
+        level = s['level']
+        athlete = s['athlete']
+        card = {'id': f"group:{g['representative']}", 'members': list(g['members']),
+                'representative': g['representative'], 'athlete': athlete,
+                'level': level,
+                'name': _bank_name(banks, names, athlete) if athlete else None,
+                'number': None, 'score': s['score'],
+                'candidates': [(k, _bank_name(banks, names, k), round(v, 4)) for k, v in ranked],
+                'similar_to': (hint[0], _bank_name(banks, names, hint[0]), hint[1]) if hint else None,
+                'maybe': None}
+        outside = s['not_in_roster']
+        if outside is None and roster and level == ag.LEVEL_NONE \
+                and f['level'] != ag.LEVEL_NONE and f['athlete'] not in roster:
+            outside = f['athlete']   # подсказка вне состава
+        if outside:
+            card['maybe'] = (outside, _bank_name(banks, names, outside))
+        # две группы с одним автоматически узнанным именем - одна карточка
+        if level == ag.LEVEL_AUTO and athlete in by_auto:
+            prev = by_auto[athlete]
+            prev['members'] += card['members']
+            prev['representative'] = _representative(profiles, prev['members'], w_boat)
+            continue
+        if level == ag.LEVEL_AUTO:
+            by_auto[athlete] = card
+        group_cards.append(card)
+    group_cards.sort(key=lambda c: (-len(c['members']), c['members'][0]))
+    n = 0
+    for c in group_cards:
+        if c['level'] == ag.LEVEL_NONE:
+            n += 1
+            c['number'] = n
+    return cards + group_cards
+
+
+def roster_of(confirmed_cards, groups, suggestions, selected):
+    """Состав: атлеты подтверждённых карточек и auto-групп (без
+    ограничения состава), у которых отмечены все разметки."""
+    if selected is None:
+        return set()
+    selected = set(selected)
+    roster = {c['athlete'] for c in confirmed_cards
+              if c['members'] and all(m in selected for m in c['members'])}
+    for g, s in zip(groups, suggestions):
+        if s['level'] == ag.LEVEL_AUTO and all(m in selected for m in g['members']):
+            roster.add(s['athlete'])
+    return roster
+
+
+def card_check_state(card, selected):
+    """'all' | 'some' | 'none' - сколько разметок карточки отмечено
+    (selected - множество ключей отмеченных разметок)."""
+    k = sum(1 for m in card['members'] if m in selected)
+    return 'all' if k == len(card['members']) else ('none' if k == 0 else 'some')
+
+
+def selection_counts(cards, selected):
+    """(отмечено разметок в ленте, всего разметок в ленте)."""
+    members = [m for c in cards for m in c['members']]
+    return sum(1 for m in members if m in selected), len(members)
+
+
+# === Имя группы: подтверждение / сброс ===
+
+def resolve_athlete(library, key, name):
+    """Атлет библиотеки для выбранного в меню имени: локальный uuid как
+    есть; атлет банка ('<bank>:<id>') - локальный с тем же именем (или
+    новый) со связью same_as; key None («Новый атлет…») - по имени
+    (find_by_name или create). -> (uuid, создан ли сейчас)."""
+    if key is not None and ':' not in str(key) and key in library.index['athletes']:
+        return key, False
+    aid = library.find_by_name(name)
+    created = aid is None
+    if created:
+        aid = library.create(name)
+    if key is not None and ':' in str(key):
+        bank_id, bank_aid = str(key).split(':', 1)
+        library.link(aid, bank_id, bank_aid)
+    return aid, created
+
+
+def best_samples(profiles, members, limit, w_boat=ag.W_BOAT):
+    """Лучшие образцы группы для библиотеки: разметки, ближе всего к
+    остальным (средняя похожесть = quality). -> [(ключ, quality)]."""
+    members = [m for m in members if m in profiles]
+    if not members:
+        return []
+    if len(members) == 1:
+        return [(members[0], 1.0)]
+    S = ag.sim_matrix(profiles, members, w_boat)
+    q = (S.sum(axis=1) - 1.0) / (len(members) - 1)
+    order = sorted(range(len(members)), key=lambda i: (-q[i], members[i]))
+    return [(members[i], round(float(q[i]), 4)) for i in order[:limit]]
+
+
+def sample_source(day_tag, key):
+    """source образца библиотеки из разметки: «день/разметка»."""
+    return f"{day_tag}/{key}"
+
+
+def confirm(library, day_data, day_tag, members, profiles, athlete_id, created,
+            limit=None):
+    """Подтверждение имени группы: лучшие образцы - в библиотеку (с
+    source разметки), разметки - confirmed в athletes.yaml дня; если
+    атлет создан этим подтверждением - запоминается в day_data
+    ['created_athletes'] (для reset). -> число добавленных образцов."""
+    import athlete_library as al
+    added = 0
+    for k, q in best_samples(profiles, members, limit or al.MAX_SAMPLES):
+        p = profiles[k]
+        if library.add_sample(athlete_id, p['vest'], p['boat'], quality=q,
+                              source=sample_source(day_tag, k)):
+            added += 1
+    assign(day_data, members, athlete_id)
+    if created:
+        lst = day_data.setdefault('created_athletes', [])
+        if athlete_id not in lst:
+            lst.append(athlete_id)
+    return added
+
+
+def assign(day_data, members, athlete_id):
+    for m in members:
+        da.set_attempt(day_data, m, athlete_id, CONFIRMED)
+
+
+def reset(day_data, members, library=None, day_tag=None):
+    """Снимает подтверждение с разметок. С library - убирает из
+    библиотеки образцы, пришедшие из этих разметок; атлет, созданный
+    подтверждением этого дня и оставшийся без образцов и без других
+    подтверждённых попыток дня, удаляется из библиотеки.
+    -> (удалено образцов, [удалённые атлеты])."""
+    athletes = []
+    for m in members:
+        a = day_data['attempts'].pop(m, None)
+        if a and a.get('athlete') and a['athlete'] not in athletes:
+            athletes.append(a['athlete'])
+    if library is None:
+        return 0, []
+    removed, forgotten = 0, []
+    sources = [sample_source(day_tag, m) for m in members]
+    created = day_data.get('created_athletes') or []
+    for aid in athletes:
+        if aid not in library.index['athletes']:
+            continue
+        removed += library.remove_samples(aid, sources)
+        still_used = any(a.get('athlete') == aid for a in day_data['attempts'].values())
+        if aid in created and not still_used and library.sample_count(aid) == 0:
+            library.forget(aid)
+            created.remove(aid)
+            forgotten.append(aid)
+    if 'created_athletes' in day_data and not created:
+        del day_data['created_athletes']
+    return removed, forgotten
+
+
+def transfer_cut(day_data, key, clip_name):
+    """Разметка нарезана: привязка переезжает с ключа разметки на имя
+    клипа. -> True, если было что переносить."""
+    a = day_data['attempts'].pop(key, None)
+    if a is None:
+        return False
+    day_data['attempts'][clip_name] = a
+    return True

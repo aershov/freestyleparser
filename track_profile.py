@@ -292,17 +292,10 @@ def prepare_sample(frame, roi, width=SAMPLE_WIDTH):
     return yolo_in, small, roi
 
 
-def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
-                            rate=CLIP_RATE):
-    """Профиль уже нарезанного клипа по треку главного атлета (~3 с на
-    клип на MPS). roi - ROI дня (проценты, как в processing.yaml).
-    -> {'vest': 1664, 'boat': 18, 'profile_version'} или None."""
+def _clip_profile(clip_path, roi, model, embedder, rate):
+    """Один проход по клипу -> результат TrackZoneProfiler или None."""
     import attempts_v2
     from utils import open_capture
-    if model is None:
-        model = attempts_v2._get_model()
-    if embedder is None:
-        embedder = attempts_v2._get_embedder(attempts_v2.default_device())
     cap = open_capture(clip_path)
     if not cap.isOpened():
         return None
@@ -311,7 +304,6 @@ def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
         step = max(1, int(round(fps / rate)))
         prof = None
         fi = 0
-        t = 0.0
         while True:
             if not cap.grab():
                 break
@@ -319,20 +311,35 @@ def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
                 ok, frame = cap.retrieve()
                 if not ok:
                     break
-                t = fi / fps
                 yolo_in, small, sroi = prepare_sample(frame, roi)
                 if prof is None:
                     prof = TrackZoneProfiler(0.0, sroi, reid_embed_rate=rate,
                                              embedder=embedder,
                                              model_names=model.names, rate=rate)
-                prof.on_sample(t, small, model(yolo_in, verbose=False))
+                prof.on_sample(fi / fps, small, model(yolo_in, verbose=False))
             fi += 1
     finally:
         cap.release()
-    if prof is None:
-        return None
-    r = prof.result(0.0, fi / fps)
-    full = full_vector(r)
+    return prof.result(0.0, fi / fps) if prof is not None else None
+
+
+def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
+                            rate=CLIP_RATE):
+    """Профиль уже нарезанного клипа по треку главного атлета (~3 с на
+    клип на MPS). roi - ROI дня (проценты, как в processing.yaml). Если с
+    ROI атлета не нашлось (ROI дня менялся между файлами, а в
+    processing.yaml - последний), повтор по всему кадру.
+    -> {'vest': 1664, 'boat': 18, 'profile_version'} или None."""
+    import attempts_v2
+    if model is None:
+        model = attempts_v2._get_model()
+    if embedder is None:
+        embedder = attempts_v2._get_embedder(attempts_v2.default_device())
+    r = _clip_profile(clip_path, roi, model, embedder, rate)
+    full = full_vector(r) if r is not None else None
+    if full is None and roi:
+        r = _clip_profile(clip_path, None, model, embedder, rate)
+        full = full_vector(r) if r is not None else None
     if full is None:
         return None
     boat = r['boat'] if r['boat'] is not None else np.zeros(BOAT_DIM)

@@ -708,6 +708,9 @@ class DayFilesMixin:
         
         # Загружаем рейтинги
         self.load_ratings()
+        # атлеты 2.x: однократный перенос mapping.yaml -> athletes.yaml
+        self._athletes_filter = ('all',)
+        self._athletes_migrate_day()
 
         # Обновляем интерфейс
         self.update_athlete_list()

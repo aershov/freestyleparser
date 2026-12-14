@@ -103,6 +103,9 @@ class AttemptsGridMixin:
         self._attach_tooltip(self.delete_button,
                              i18n.tr("Удалить выбранные попытки\n(видео и превью-файлы)"))
 
+        # Фильтры по атлетам (2.x, при «Узнавать атлетов»)
+        self._build_athletes_filter_bar()
+
         # Кнопка нарезки выбранных кандидатов создаётся в заголовке блока
         # разметок (рядом с ☑/☐/🧹) при отрисовке сетки - см. _make_cut_button.
 
@@ -186,6 +189,19 @@ class AttemptsGridMixin:
         self._attempt_labels = {}
         self._attempt_attr_frames = {}
         self._rating_buttons = {}
+
+        # атлеты дня (2.x): привязки athletes.yaml и строка фильтров
+        self._tiles_day = None
+        if self._athletes_on() and self.output_folder and os.path.isdir(self.output_folder):
+            try:
+                self._tiles_day = self._load_day_athletes()
+                all_names = sorted(f for f in os.listdir(self.output_folder)
+                                   if f.endswith('.mp4'))
+                self._render_athletes_filter_bar(all_names, self._tiles_day)
+            except Exception as e:
+                self.log(i18n.tr("Ошибка подписи атлета: {err}", err=e), logging.WARNING)
+        else:
+            self._render_athletes_filter_bar([], None)
 
         # Получаем отфильтрованные попытки
         filtered_files = self.get_filtered_attempts()
@@ -314,11 +330,15 @@ class AttemptsGridMixin:
             self.update_rating_button_style(up_button, down_button, self.attempt_ratings[attempt])
 
             # Добавляем обработчики событий
-            label.bind('<Button-1>', lambda e, a=attempt: self.on_attempt_drag_start(e, a))
             label.bind('<Double-Button-1>', lambda e, a=attempt: self.on_attempt_double_click(e, a))
 
-            # Статус атрибуции: подтверждено / авто / нет + быстрые действия
             self._attempt_labels[attempt] = label
+            if getattr(self, '_tiles_day', None) is not None:
+                # 2.x: ярлык атлета из athletes.yaml дня
+                self._build_tile_athlete(frame, attempt, self._tiles_day, store)
+                return
+            label.bind('<Button-1>', lambda e, a=attempt: self.on_attempt_drag_start(e, a))
+            # Статус атрибуции: подтверждено / авто / нет + быстрые действия
             assigned_athlete = next((ath for ath, files in self.athlete_mapping.items()
                                      if attempt in files), None)
             srt = self._tile_sims(attempt, store, banks)
@@ -925,6 +945,9 @@ class AttemptsGridMixin:
             filtered_files = [os.path.join(self.output_folder, a)
                               for a in sorted(set(names))
                               if os.path.exists(os.path.join(self.output_folder, a))]
+
+        # 2.x: фильтр по атлетам дня (athletes.yaml)
+        filtered_files = self._filter_by_athletes(filtered_files)
 
         # Применяем фильтры по рейтингу
         if self.active_rating_filters:

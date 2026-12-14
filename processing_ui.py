@@ -698,6 +698,7 @@ class ProcessingBlocksMixin:
             1.0 if self.athletes_enabled_var.get() else 0.0
         if getattr(self, 'output_folder', None):
             self.save_processing_config()
+            self._athletes_migrate_day()
         self.need_update_attempts = True
 
     def _sync_params_from_ui(self):

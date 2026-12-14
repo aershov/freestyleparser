@@ -141,6 +141,9 @@ class AthleteLibrary:
         idx['athletes'] = idx.get('athletes') or {}
         idx['banks'] = idx.get('banks') or []
         idx['migrations'] = idx.get('migrations') or {}
+        # объединённые атлеты: {старый uuid: uuid, в которого влит} -
+        # привязки дней на старый uuid продолжают работать (canonical)
+        idx['aliases'] = idx.get('aliases') or {}
         for a in idx['athletes'].values():
             a['same_as'] = a.get('same_as') or []
             a['is_me'] = bool(a.get('is_me', False))
@@ -189,6 +192,47 @@ class AthleteLibrary:
         f = self._samples_file(athlete_id)
         if os.path.exists(f):
             os.remove(f)
+        self._save_index()
+
+    def canonical(self, athlete_id):
+        """uuid с учётом объединений (merge); None - атлета нет (забыт)."""
+        seen = set()
+        aid = athlete_id
+        while aid in self.index['aliases'] and aid not in seen:
+            seen.add(aid)
+            aid = self.index['aliases'][aid]
+        return aid if aid in self.index['athletes'] else None
+
+    def merge(self, keep_id, other_id):
+        """Объединяет двух атлетов: образцы (лучшие MAX_SAMPLES), same_as,
+        «это я» переходят к keep_id, other_id удаляется; привязки дней на
+        other_id разрешаются через canonical."""
+        if keep_id == other_id:
+            return
+        keep, other = self._athlete(keep_id), self._athlete(other_id)
+        a, b = self._load_samples(keep_id), self._load_samples(other_id)
+        s = {k: np.concatenate([a[k], b[k]]) for k in a}
+        n = len(s['quality'])
+        if n > MAX_SAMPLES:
+            order = sorted(range(n), key=lambda i: (-s['quality'][i], -i))
+            keep_idx = sorted(order[:MAX_SAMPLES])
+            s = {k: v[keep_idx] for k, v in s.items()}
+        if n:
+            self._save_samples(keep_id, s)
+        for ref in other['same_as']:
+            if ref not in keep['same_as']:
+                keep['same_as'].append(ref)
+        keep['is_me'] = keep['is_me'] or other['is_me']
+        seen = [x for x in (keep.get('last_seen'), other.get('last_seen')) if x]
+        keep['last_seen'] = max(seen) if seen else None
+        del self.index['athletes'][other_id]
+        f = self._samples_file(other_id)
+        if os.path.exists(f):
+            os.remove(f)
+        for k, v in list(self.index['aliases'].items()):
+            if v == other_id:
+                self.index['aliases'][k] = keep_id
+        self.index['aliases'][other_id] = keep_id
         self._save_index()
 
     def find_by_name(self, name):

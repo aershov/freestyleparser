@@ -32,6 +32,7 @@ from app_settings import SettingsMixin
 from app_runtime import APP_VERSION, _acquire_single_instance_lock
 from athletes_ui import AthletesMixin
 from athletes_ribbon import AthletesRibbonMixin
+from athletes_tiles import AthletesTilesMixin
 # splitter тянет torch+ultralytics (~1-3с) - импортируем лениво в местах
 # использования, чтобы окно появлялось быстрее
 import sys
@@ -47,7 +48,8 @@ logging.basicConfig(level=logging.INFO)
 class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin,
                          ScanMarksMixin, ProcessingRunMixin, DiagnosticsMixin,
                          WindowUiMixin, AttemptMediaMixin, SettingsMixin,
-                         AthletesMixin, AthletesRibbonMixin):
+                         AthletesMixin, AthletesRibbonMixin,
+                         AthletesTilesMixin):
     APP_VERSION = APP_VERSION  # для DiagnosticsMixin.setup_logger
 
     def __init__(self, root):

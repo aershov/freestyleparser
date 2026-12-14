@@ -476,5 +476,17 @@
   "Узнавать атлетов": "Recognize athletes",
   "возможно, это {name}": "maybe {name}",
   "—— Атлеты дня ({n}) ——": "—— Athletes of the day ({n}) ——",
-  "Подтверждение снято: {n} разметок, образцов убрано: {k}, атлетов удалено: {a}": "Confirmation removed: {n} marks, samples removed: {k}, athletes deleted: {a}"
+  "Подтверждение снято: {n} разметок, образцов убрано: {k}, атлетов удалено: {a}": "Confirmation removed: {n} marks, samples removed: {k}, athletes deleted: {a}",
+  "Атлет {name}: попыток {n}, образцов в библиотеку: {k}": "Athlete {name}: {n} attempts, samples added to library: {k}",
+  "Атлеты дня перенесены в новый формат: {n} привязок": "Day athletes moved to the new format: {n} assignments",
+  "Без атлета ({n})": "No athlete ({n})",
+  "Все ({n})": "All ({n})",
+  "Для отмеченных: {n}": "For selected: {n}",
+  "Как у «{name}» — {pct:.0f}%": "Same as \"{name}\" — {pct:.0f}%",
+  "На проверку ({n})": "To review ({n})",
+  "Ошибка переноса атлетов дня: {err}": "Error moving day athletes: {err}",
+  "Ошибка подписи атлета: {err}": "Athlete label error: {err}",
+  "Подпись снята: попыток {n}, образцов убрано: {k}": "Label removed: {n} attempts, samples removed: {k}",
+  "Подсказка - клик, чтобы подтвердить": "Suggestion - click to confirm",
+  "Убрать": "Remove"
 }

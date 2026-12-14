@@ -831,3 +831,22 @@ def test_loop_below_zone_in_both_modes(splitter_mod, split):
              (22, 35, 100, 40, 150)]
     got = _scan(splitter_mod, _scene(spans), split, size_filter=False, entry_zone=zone)
     assert len(got) == 1
+
+
+def test_lost_attempt_does_not_steal_next_athlete_from_eddy():
+    """2026-08-25, 00022 842-856 с (разметка #170): A катается, его смыло
+    (не видно 3 сэмпла); ждавший в улове B заезжает в бочку - это попытка
+    B, а не продолжение попытки A."""
+    def tl(t):
+        out = []
+        if 5 <= t < 15:
+            out.append((0.3, RIDER['y'], True))
+        if 5 <= t < 18:
+            out.append((0.6, 0.45, False, 0.13))   # ждёт у кромки бочки
+        if 18 <= t < 35:
+            out.append((0.6, RIDER['y'], True))
+        return out
+    att = run_zone(tl, 45)
+    assert len(att) == 2
+    (sa, ea), (sb, eb) = att
+    assert ea == 14 and 17 <= sb <= 18 and eb == 34

@@ -11,13 +11,15 @@
 
 import os
 
-CROP_DIR = '.athlete_crops'
+# v2: кроп по треку попытки (thumb_box) или по атлету, ближайшему к центру
+# ROI (человек вместе с лодкой) - старые кропы v1 бывали на ждущем в улове
+CROP_DIR = os.path.join('.athlete_crops', 'v2')
 CROP_ASPECT = 4 / 3      # ширина / высота карточки
 CROP_MARGIN = 0.6        # запас вокруг рамки человека (доля её размера)
 CROP_MIN_FRAC = 0.15     # кроп не уже этой доли кадра (иначе одно размытое пятно)
 CROP_MAX_W = 640         # кроп записывается не шире (px)
 DET_CONF = 0.35
-FALLBACK_CLASSES = ('boat', 'surfboard')   # нет человека - кроп по лодке
+FALLBACK_CLASSES = ('boat', 'surfboard')   # лодка - часть атлета (луп: человек под водой)
 FALLBACK_CONF = 0.25
 
 
@@ -44,13 +46,31 @@ def pick_box(boxes, poly=None, min_conf=None):
     return best[1] if best else None
 
 
-def pick_with_fallback(persons, boats, poly=None):
-    """Человек (pick_box); если человека в ROI не нашлось (каякер в
-    пене/под водой - YOLO видит только лодку) - лодка с тем же выбором."""
-    box = pick_box(persons, poly)
-    if box is None:
-        box = pick_box(boats, poly, min_conf=FALLBACK_CONF)
-    return box
+def pick_unit(dets, poly=None):
+    """Атлет на кадре-превью без сохранённой рамки трека: детекции
+    (человек/лодка, нормированные) группируются в атлетов, как в скане
+    (multi_athlete.group_units: человек + его лодка), и берётся атлет
+    внутри ROI, ближе к центру ROI и крупнее (как pick_box, но человек
+    вместе с лодкой). При лупе (человек под водой, лодка в воздухе)
+    это лодка в центре, а не человек вдалеке в улове.
+    dets: [(x1,y1,x2,y2,conf,cls)].
+    -> (x1, y1, x2, y2) или None."""
+    import multi_athlete as ma
+    from track_profile import roi_center_dist
+    items = [{'box': tuple(d[:4]), 'conf': d[4], 'cls': d[5]} for d in dets
+             if d[4] >= (DET_CONF if d[5] == 'person' else FALLBACK_CONF)]
+    best = None
+    for u in ma.group_units(items, None):
+        box = tuple(u['box'])
+        inside, dist = roi_center_dist(box, poly)
+        if not inside:
+            continue
+        # как pick_box: ближе к центру, крупнее, увереннее
+        area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-6)
+        score = u['conf'] * max(0.05, 1.0 - dist) * area ** 0.25
+        if best is None or score > best[0]:
+            best = (score, box)
+    return best[1] if best else None
 
 
 def crop_rect(box, width, height, margin=CROP_MARGIN, aspect=CROP_ASPECT,
@@ -73,13 +93,14 @@ def crop_rect(box, width, height, margin=CROP_MARGIN, aspect=CROP_ASPECT,
     return int(round(left)), int(round(top)), int(round(left + w)), int(round(top + h))
 
 
-def make_crop(thumb_path, out_path, model, roi=None):
-    """Кроп атлета из превью thumb_path в out_path. model - YOLO.
-    -> True, если записан (нет человека в ROI - False, кропа нет)."""
+def make_crop(thumb_path, out_path, model, roi=None, box=None):
+    """Кроп атлета из превью thumb_path в out_path. box - рамка атлета
+    попытки на этом кадре (thumb_box скана, нормированная) - тогда YOLO не
+    нужен; иначе model - YOLO и pick_unit.
+    -> True, если записан (атлета в ROI не нашлось - False, кропа нет)."""
     import cv2
     from track_profile import roi_polygon
     import numpy as np
-    from utils import imwrite_unicode
     try:
         data = np.fromfile(thumb_path, dtype=np.uint8)   # путь с кириллицей
         img = cv2.imdecode(data, cv2.IMREAD_COLOR)
@@ -88,25 +109,30 @@ def make_crop(thumb_path, out_path, model, roi=None):
     if img is None:
         return False
     H, W = img.shape[:2]
+    if box is not None:
+        return _write_crop(img, crop_rect(box, W, H), out_path)
     scale = min(1.0, 960.0 / W)
     small = cv2.resize(img, None, fx=scale, fy=scale) if scale < 1.0 else img
     res = model(small, verbose=False)[0]
     sh, sw = small.shape[:2]
-    boxes = []
-    boats = []
+    dets = []
     names = getattr(model, 'names', None) or {}
     for b in res.boxes:
-        cls = int(b.cls[0])
+        name = 'person' if int(b.cls[0]) == 0 else names.get(int(b.cls[0]))
+        if name != 'person' and name not in FALLBACK_CLASSES:
+            continue
         x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].cpu().numpy()]
-        item = (x1 / sw, y1 / sh, x2 / sw, y2 / sh, float(b.conf[0]))
-        if cls == 0:
-            boxes.append(item)
-        elif names.get(cls) in FALLBACK_CLASSES:
-            boats.append(item)
-    box = pick_with_fallback(boxes, boats, roi_polygon(roi))
+        dets.append((x1 / sw, y1 / sh, x2 / sw, y2 / sh, float(b.conf[0]), name))
+    box = pick_unit(dets, roi_polygon(roi))
     if box is None:
         return False
-    x1, y1, x2, y2 = crop_rect(box, W, H)
+    return _write_crop(img, crop_rect(box, W, H), out_path)
+
+
+def _write_crop(img, rect, out_path):
+    import cv2
+    from utils import imwrite_unicode
+    x1, y1, x2, y2 = rect
     crop = img[y1:y2, x1:x2]
     if crop.shape[1] > CROP_MAX_W:
         f = CROP_MAX_W / crop.shape[1]

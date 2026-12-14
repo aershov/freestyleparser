@@ -1,5 +1,7 @@
 """Подача ленты: «Остальные», ближайшая группа, цвета, метки разметок;
 кроп атлета (выбор человека и прямоугольник)."""
+import os
+
 import numpy as np
 import pytest
 
@@ -71,10 +73,30 @@ def test_crop_rect_inside_frame_with_aspect(box):
         assert x1 <= bx1 + 1 and bx2 <= x2 + 1 and y1 <= by1 + 1 and by2 <= y2 + 1
 
 
-def test_crop_falls_back_to_boat():
-    roi = [(25, 25), (75, 25), (75, 75), (25, 75)]
-    persons = [(0.0, 0.26, 0.03, 0.34, 0.46)]                # только на берегу
-    boats = [(0.38, 0.19, 0.59, 0.4, 0.36), (0.9, 0.9, 1.0, 1.0, 0.5)]
-    assert ac.pick_with_fallback(persons, boats, roi) == (0.38, 0.19, 0.59, 0.4)
-    inside = [(0.45, 0.4, 0.55, 0.6, 0.8)]
-    assert ac.pick_with_fallback(inside, boats, roi) == (0.45, 0.4, 0.55, 0.6)
+def test_crop_unit_loop_not_waiting_person():
+    """Луп: в центре ROI только лодка в воздухе (человек под водой), в
+    улове у края ROI - ждущий атлет. Кроп - по лодке в центре."""
+    roi = [(10, 10), (90, 10), (90, 90), (10, 90)]
+    dets = [(0.40, 0.30, 0.60, 0.60, 0.40, 'boat'),
+            (0.15, 0.15, 0.20, 0.25, 0.80, 'person'),
+            (0.14, 0.22, 0.24, 0.26, 0.50, 'boat')]
+    assert ac.pick_unit(dets, roi) == (0.40, 0.30, 0.60, 0.60)
+    # человек в лодке в центре - рамка человек + лодка
+    dets2 = [(0.45, 0.30, 0.55, 0.50, 0.9, 'person'),
+             (0.38, 0.45, 0.62, 0.55, 0.7, 'boat')] + dets[1:]
+    assert ac.pick_unit(dets2, roi) == (0.38, 0.30, 0.62, 0.55)
+    # вне ROI - никого
+    assert ac.pick_unit([(0.0, 0.0, 0.05, 0.05, 0.9, 'person')], roi) is None
+
+
+def test_crop_by_track_box_without_model(tmp_path):
+    import cv2
+    import numpy as np
+    img = np.zeros((360, 640, 3), np.uint8)
+    src = tmp_path / 'cand_001.jpg'
+    cv2.imwrite(str(src), img)
+    out = ac.crop_path(str(tmp_path), str(src))
+    assert '.athlete_crops' in out and os.path.basename(out) == 'cand_001.jpg'
+    assert ac.make_crop(str(src), out, None, box=(0.4, 0.4, 0.5, 0.6))
+    h, w = cv2.imread(out).shape[:2]
+    assert abs(w / h - ac.CROP_ASPECT) < 0.05

@@ -343,6 +343,10 @@ def test_multi_detector_two_athletes(splitter_mod):
     assert a.resume_pos == b.start
     assert not hasattr(b, 'resume_pos')
     assert a.thumb_t is not None and b.thumb_t is not None
+    # рамка атлета на кадре превью (для кропа карточки ленты)
+    for x in (a, b):
+        assert len(x.thumb_box) == 4 and all(0.0 <= v <= 1.0 for v in x.thumb_box)
+        assert x.thumb_box[0] < x.thumb_box[2] and x.thumb_box[1] < x.thumb_box[3]
 
 
 # --- фильтр слишком мелких/крупных (size_filter), оба режима ---

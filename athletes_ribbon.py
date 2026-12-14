@@ -221,16 +221,22 @@ class AthletesRibbonMixin:
             return
         self._crops_running = True
         folder, roi = self.output_folder, getattr(self, 'roi', None)
+        # рамка атлета попытки на кадре превью (новые сканы) - без YOLO
+        boxes = {os.path.basename(c['thumbnail']): c['thumb_box']
+                 for c in getattr(self, 'candidates', None) or []
+                 if c.get('thumbnail') and c.get('thumb_box')}
 
         def work():
             made = 0
             try:
-                if getattr(self, '_thumb_model', None) is None:
-                    from splitter import load_yolo_model
-                    self._thumb_model = load_yolo_model()
                 for t in todo:
                     try:
-                        if ac.make_crop(t, ac.crop_path(folder, t), self._thumb_model, roi):
+                        box = boxes.get(os.path.basename(t))
+                        if box is None and getattr(self, '_thumb_model', None) is None:
+                            from splitter import load_yolo_model
+                            self._thumb_model = load_yolo_model()
+                        if ac.make_crop(t, ac.crop_path(folder, t),
+                                        getattr(self, '_thumb_model', None), roi, box=box):
                             made += 1
                         else:
                             failed.add(t)

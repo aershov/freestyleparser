@@ -89,8 +89,11 @@ def test_on_candidate_found_keeps_second_athlete(marks):
 def test_candidates_yaml_roundtrip(marks):
     marks.on_candidate_found(_attempt(os.path.join(marks.output_folder, 'a.MTS'),
                                      1.0, 5.0, thumb_t=2.0))
-    marks.on_candidate_found(_attempt(os.path.join(marks.output_folder, 'b.MTS'),
-                                     3.0, 9.0))
+    a = _attempt(os.path.join(marks.output_folder, 'b.MTS'), 3.0, 9.0)
+    a.thumb_box = (0.1, 0.2, 0.3, 0.4)    # рамка атлета на превью (новый скан)
+    marks.on_candidate_found(a)
+    assert marks.candidates[0]['thumb_box'] is None
+    assert marks.candidates[1]['thumb_box'] == [0.1, 0.2, 0.3, 0.4]
     marks.candidates[1]['selected'] = False
     marks.candidates[1]['status'] = 'cut'
     marks.save_candidates()

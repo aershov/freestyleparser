@@ -66,6 +66,9 @@ BOAT_NEAR = 0.2
 PERSON_NEST = 0.6
 # штраф превью за сэмпл, где в кадре есть другие атлеты
 THUMB_CROWD_PENALTY = 1.0
+# превью: момент, где человек атлета виден (а не одна лодка в воздухе при
+# лупе, когда сам атлет под водой)
+THUMB_NO_PERSON_PENALTY = 0.5
 
 # --- очередь в улове ---
 # Когда попытка уже открыта, новый трек открывает ДОПОЛНИТЕЛЬНУЮ попытку,
@@ -340,6 +343,7 @@ class Track:
         # превью и данные для AttemptInfo
         self.thumb_score = None
         self.thumb_t = None
+        self.thumb_box = None    # рамка атлета (нормированная) на кадре превью
         self.thumb_frame = None
         self.person_bbox = None   # в пикселях сэмпла
         self.person_frame = None
@@ -609,9 +613,12 @@ class MultiAthleteTracker:
         score = ((cx - rc[0]) ** 2 + (cy - rc[1]) ** 2) ** 0.5
         if crowd:
             score += THUMB_CROWD_PENALTY
+        if not has_person(u):
+            score += THUMB_NO_PERSON_PENALTY
         if tr.thumb_score is None or score < tr.thumb_score:
             tr.thumb_score = score
             tr.thumb_t = t
+            tr.thumb_box = tuple(box)
             if frame is not None:
                 tr.thumb_frame = frame
                 tr.best_frame = frame

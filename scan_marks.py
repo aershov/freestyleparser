@@ -31,6 +31,16 @@ from player import VideoPreviewPopup
 from utils import zones_duplicate
 
 
+
+def _box_list(box):
+    """Рамка (4 доли кадра) -> список float для candidates.yaml; None -
+    нет или не та форма."""
+    try:
+        b = [round(float(v), 4) for v in box]
+    except (TypeError, ValueError):
+        return None
+    return b if len(b) == 4 else None
+
 class ScanMarksMixin:
     """Кандидаты ручного скана (см. docstring модуля)."""
 
@@ -59,6 +69,8 @@ class ScanMarksMixin:
                 'end': float(attempt.end),
                 'thumb_t': float(attempt.thumb_t) if attempt.thumb_t is not None else None,
                 'thumbnail': thumb_path,
+                # рамка атлета попытки на кадре превью - кроп карточки ленты
+                'thumb_box': _box_list(getattr(attempt, 'thumb_box', None)),
                 'num': idx,
                 'selected': True,
                 'status': 'pending',
@@ -305,7 +317,8 @@ class ScanMarksMixin:
                  if c.get('thumbnail') else None,
                  'num': c.get('num'),
                  'selected': bool(c.get('selected')),
-                 'status': c['status']}
+                 'status': c['status'],
+                 **({'thumb_box': c['thumb_box']} if c.get('thumb_box') else {})}
                 for c in self.candidates]}
         try:
             os.makedirs(os.path.dirname(self.candidates_file), exist_ok=True)
@@ -334,6 +347,7 @@ class ScanMarksMixin:
                         'end': float(c.get('end', 0)),
                         'thumb_t': float(c['thumb_t']) if c.get('thumb_t') is not None else None,
                         'thumbnail': thumb,
+                        'thumb_box': _box_list(c.get('thumb_box')),
                         'num': int(c.get('num') or 0),
                         'selected': bool(c.get('selected')),
                         'status': c.get('status', 'pending'),

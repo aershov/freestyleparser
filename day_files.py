@@ -702,6 +702,7 @@ class DayFilesMixin:
         # атлеты 2.x: однократный перенос mapping.yaml -> athletes.yaml
         self._athletes_filter = ('all',)
         self._clips_view = None
+        self._ribbon_filter = None
         self._athletes_migrate_day()
 
         # Обновляем интерфейс

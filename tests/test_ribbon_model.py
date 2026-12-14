@@ -254,3 +254,14 @@ def test_samples_skip_outliers(tmp_path, day):
                        exclude=[a_keys[0]])
     assert added == 2
     assert data['attempts'][a_keys[0]]['status'] == rm.CONFIRMED
+
+
+def test_separate_key_gets_own_card(day):
+    *_, profiles, truth, keys = day
+    a_keys = [k for k in keys if truth[k] == 'A']
+    cards = rm.build_cards(keys, profiles, {}, {}, threshold=0.85)
+    assert any(set(a_keys) <= set(c['members']) for c in cards)
+    cards = rm.build_cards(keys, profiles, {}, {}, threshold=0.85, separate=[a_keys[0]])
+    own = [c for c in cards if a_keys[0] in c['members']]
+    assert len(own) == 1 and own[0]['members'] == [a_keys[0]]
+    assert any(set(a_keys[1:]) <= set(c['members']) for c in cards)

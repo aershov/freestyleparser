@@ -58,14 +58,16 @@ def _bank_name(banks, names, key):
 
 
 def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
-                threshold=ag.GROUP_THRESHOLD, w_boat=ag.W_BOAT):
+                threshold=ag.GROUP_THRESHOLD, w_boat=ag.W_BOAT, separate=None):
     """Карточки ленты.
 
     keys - ключи разметок (по порядку сетки); profiles - {ключ: профиль}
     (разметки без профиля в ленту не попадают); day_attempts -
     athletes.yaml['attempts']; banks - AthleteLibrary.matching_banks();
     names - {uuid: имя} локальных атлетов; selected - ключи отмеченных
-    разметок (для состава; None - состав не ограничен).
+    разметок (для состава; None - состав не ограничен); separate - ключи,
+    которые пользователь убрал из группы («✗ не он»): каждый - своя
+    карточка, в группы не сливается.
     -> [{'id', 'members', 'representative', 'athlete', 'level'
     ('confirmed'|'auto'|'hint'|'none'), 'name', 'number' (для «Атлет N»),
     'score', 'candidates': [(ключ, имя, похожесть)], 'similar_to':
@@ -93,7 +95,10 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
     cards.sort(key=lambda c: (-len(c['members']), str(c['name']).casefold()))
 
     sub = {k: profiles[k] for k in rest}
-    groups = ag.group_attempts(sub, threshold, w_boat)
+    alone = [k for k in rest if k in set(separate or ())]
+    groups = ag.group_attempts({k: p for k, p in sub.items() if k not in alone},
+                               threshold, w_boat)
+    groups += [{'members': [k], 'representative': k, 'cohesion': 1.0} for k in alone]
     free = ag.suggest_names(groups, sub, banks, w_boat=w_boat)
     roster = roster_of(cards, groups, free, selected)
     sugg = ag.suggest_names(groups, sub, banks, roster=roster, w_boat=w_boat) \
@@ -414,3 +419,38 @@ def card_outliers(cards, profiles, w_boat=ag.W_BOAT):
         others = {d['id']: d['members'] for d in cards if d is not c}
         c['outliers'] = outliers(profiles, c['members'], others, w_boat=w_boat)
     return cards
+
+
+# === Что стоит за догадкой: похожесть попыток на свою группу ===
+
+AFFINITY_OK = 0.7     # попытка уверенно похожа на остальные попытки группы
+
+
+def member_affinity(profiles, members, w_boat=ag.W_BOAT):
+    """Средняя похожесть каждой попытки группы на остальные её попытки.
+    -> {ключ: похожесть}; у группы из одной попытки - пусто."""
+    profiles = ag.comparable(profiles)
+    members = [m for m in members if m in profiles]
+    if len(members) < 2:
+        return {}
+    S = ag.sim_matrix(profiles, members, w_boat)
+    q = (S.sum(axis=1) - 1.0) / (len(members) - 1)
+    return {m: round(float(v), 4) for m, v in zip(members, q)}
+
+
+def card_affinity(cards, profiles, w_boat=ag.W_BOAT):
+    """card['affinity'] = {ключ: похожесть на группу}; card['confidence'] =
+    доля попыток, уверенно похожих на группу (None - одна попытка)."""
+    for c in cards:
+        aff = member_affinity(profiles, c['members'], w_boat)
+        c['affinity'] = aff
+        c['confidence'] = (sum(1 for v in aff.values() if v >= AFFINITY_OK) / len(aff)) \
+            if aff else None
+    return cards
+
+
+def filter_order(card):
+    """Попытки карточки для фильтра сетки: от самой непохожей на группу к
+    самой похожей (сначала то, что стоит проверить)."""
+    aff = card.get('affinity') or {}
+    return sorted(card['members'], key=lambda m: (aff.get(m, 1.0), m))

@@ -25,10 +25,12 @@ from tkinter import simpledialog
 
 import i18n
 import ribbon_model as rm
+from window_ui import place_popup
 
 CARD_W, CARD_H = 240, 180      # карточка ленты (кроп атлета)
 PREVIEW_W, PREVIEW_H = 480, 360  # наведение: крупно
 STRIP_W, STRIP_H = 120, 90       # наведение: другие попытки группы
+
 
 
 class AthletesRibbonMixin:
@@ -72,7 +74,8 @@ class AthletesRibbonMixin:
         selected = {k for k, c in pending.items() if c.get('selected')}
         self._ribbon_selected_at_render = selected
         cards = rm.build_cards(list(pending), profiles, day['attempts'],
-                               lib.matching_banks(), names, selected=selected)
+                               lib.matching_banks(), names, selected=selected,
+                               separate=day.get('separate'))
         return self._ribbon_present(cards, profiles, 'cands')
 
     def _ribbon_present(self, cards, profiles, src):
@@ -81,6 +84,7 @@ class AthletesRibbonMixin:
         main, rest = rm.collapse_rest(cards)
         rm.nearest_groups(main + rest, profiles)
         rm.card_outliers(main + rest, profiles)
+        rm.card_affinity(main + rest, profiles)
         rm.assign_colors(main + rest)
         for c in main + rest:
             c['src'] = src
@@ -130,6 +134,13 @@ class AthletesRibbonMixin:
                       command=lambda v=value: self._ribbon_select_all(v)).pack(side=tk.LEFT, padx=2)
         self._ribbon_count_label = tk.Label(head, fg="#555555")
         self._ribbon_count_label.pack(side=tk.LEFT, padx=10)
+        fcard = self.ribbon_filter_card()
+        if fcard is not None:
+            tk.Label(head, text=i18n.tr("Фильтр: {name}", name=self._ribbon_label_style(fcard)[0]),
+                     fg=fcard.get('color') or '#555555',
+                     font=('Arial', 10, 'bold')).pack(side=tk.LEFT, padx=(10, 2))
+            tk.Button(head, text=i18n.tr("← Все разметки"), bd=1,
+                      command=lambda: self._ribbon_set_filter(None)).pack(side=tk.LEFT, padx=2)
 
         self._render_ribbon_grid(box, main, rest, max_cols)
         self._ribbon_refresh_checks()
@@ -252,7 +263,9 @@ class AthletesRibbonMixin:
 
     def _make_ribbon_card(self, parent, card, row, col):
         color = card.get('color') or '#999999'
-        frame = tk.Frame(parent, bd=0, highlightthickness=3,
+        active = (not card.get('src') == 'clips'
+                  and getattr(self, '_ribbon_filter', None) == card['id'])
+        frame = tk.Frame(parent, bd=0, highlightthickness=6 if active else 3,
                          highlightbackground=color, highlightcolor=color)
         frame.grid(row=row, column=col, padx=4, pady=4, sticky='n')
         clips = card.get('src') == 'clips'
@@ -267,6 +280,8 @@ class AthletesRibbonMixin:
             except Exception:
                 img_label = None
 
+        if card.get('confidence') is not None:
+            self._confidence_bar(frame, card)
         row_f = tk.Frame(frame)
         row_f.pack(fill=tk.X)
         var = tk.StringVar(value='none')
@@ -301,7 +316,13 @@ class AthletesRibbonMixin:
         name.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
         self._attach_tooltip(name, self._ribbon_tooltip(card))
         if img_label is not None:
-            img_label.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
+            if clips:
+                img_label.bind('<Button-1>', lambda e, c=card: self._ribbon_menu(e, c))
+            else:
+                # клик по превью - фильтр сетки разметок по этой группе
+                img_label.bind('<Button-1>', lambda e, c=card: self._ribbon_set_filter(
+                    None if getattr(self, '_ribbon_filter', None) == c['id'] else c['id']))
+                img_label.config(cursor='hand2')
             self._attach_card_preview(img_label, card)
             if rep is not None:
                 if clips:
@@ -322,8 +343,7 @@ class AthletesRibbonMixin:
             try:
                 tw = tk.Toplevel(widget)
                 tw.wm_overrideredirect(True)
-                tw.wm_geometry(f"+{widget.winfo_rootx() + widget.winfo_width() + 6}+"
-                               f"{max(0, widget.winfo_rooty() - 40)}")
+                tw.withdraw()   # место - после того, как известен размер
                 body = tk.Frame(tw, bg='#ffffe0', bd=1, relief='solid')
                 body.pack()
                 keep = []
@@ -343,6 +363,7 @@ class AthletesRibbonMixin:
                             keep.append(ph)
                             tk.Label(strip, image=ph, bg='#ffffe0').pack(side=tk.LEFT, padx=1)
                 tw._photos = keep
+                place_popup(widget, tw, 'right')
                 tip['tw'] = tw
                 self._ensure_crops([self._member_thumb(card, m)[1] for m in others])
             except Exception:
@@ -844,3 +865,89 @@ class AthletesRibbonMixin:
         top.grab_set()
         self.root.wait_window(top)
         return res['v']
+
+    # === Карточка как фильтр: что стоит за догадкой ===
+
+    def _confidence_bar(self, frame, card):
+        """Полоса под превью: зелёная часть - доля попыток, уверенно
+        похожих на группу, оранжевая - сомнительные."""
+        conf = card['confidence']
+        bar = tk.Canvas(frame, width=CARD_W, height=6, highlightthickness=0, bg='#ff9800')
+        bar.create_rectangle(0, 0, int(CARD_W * conf), 6, fill='#43a047', width=0)
+        bar.pack()
+        n = len(card.get('affinity') or {})
+        ok = sum(1 for v in (card.get('affinity') or {}).values() if v >= rm.AFFINITY_OK)
+        self._attach_tooltip(bar, i18n.tr(
+            "Уверенно похожи на группу: {ok} из {n}.\n"
+            "Клик по превью - показать разметки группы, сомнительные первыми.",
+            ok=ok, n=n))
+
+    def _ribbon_set_filter(self, card_id):
+        self._ribbon_filter = card_id
+        self.need_update_attempts = True
+
+    def ribbon_filter_card(self):
+        """Карточка, по которой отфильтрована сетка разметок, или None."""
+        cid = getattr(self, '_ribbon_filter', None)
+        if cid is None:
+            return None
+        card = (getattr(self, '_ribbon_by_id', None) or {}).get(cid)
+        if card is None or card.get('src') == 'clips':
+            return None
+        return card
+
+    def ribbon_filter_keys(self):
+        card = self.ribbon_filter_card()
+        return rm.filter_order(card) if card is not None else None
+
+    def ribbon_tile_check(self, frame, key):
+        """Под плиткой разметки в режиме фильтра: похожесть на группу и
+        быстрые «✓ это он» / «✗ не он»."""
+        card = self.ribbon_filter_card()
+        if card is None or key not in card['members']:
+            return
+        aff = (card.get('affinity') or {}).get(key)
+        row = tk.Frame(frame)
+        row.pack()
+        if aff is not None:
+            good = aff >= rm.AFFINITY_OK
+            tk.Label(row, text=i18n.tr("≈ группа {pct:.0f}%", pct=aff * 100),
+                     fg='#2e7d32' if good else '#e65100',
+                     font=('Arial', 9, 'bold' if not good else 'normal')).pack(side=tk.LEFT, padx=2)
+        name = card.get('name')
+        if card.get('athlete') and card['level'] != rm.CONFIRMED:
+            yes = tk.Label(row, text=i18n.tr("✓ это {name}", name=name), fg='#1b5e20',
+                           cursor='hand2', font=('Arial', 9))
+            yes.pack(side=tk.LEFT, padx=2)
+            yes.bind('<Button-1>', lambda e: self._ribbon_this_is(key, card))
+        no = tk.Label(row, text=i18n.tr("✗ не он"), fg='#c62828', cursor='hand2',
+                      font=('Arial', 9))
+        no.pack(side=tk.LEFT, padx=2)
+        no.bind('<Button-1>', lambda e: self._ribbon_not_him(key, card))
+        self._attach_tooltip(no, i18n.tr(
+            "Убрать разметку из этой группы: подтверждение снимается,\n"
+            "разметка становится отдельной карточкой."))
+
+    def _ribbon_this_is(self, key, card):
+        one = self._single_card(key, 'cands')
+        self._ribbon_assign(one, card['athlete'], card['name'])
+
+    def _ribbon_not_him(self, key, card):
+        """«✗ не он»: разметка уходит из группы - снимается подтверждение
+        (и её образец), в группы она больше не сливается."""
+        import day_athletes as da
+        try:
+            lib = self._ribbon_library()
+            with self._ribbon_lock_obj():
+                day = da.load_day(self.output_folder)
+                if (day['attempts'].get(key) or {}).get('status') == rm.CONFIRMED:
+                    rm.reset(day, [key], lib, self._ribbon_day_tag())
+                sep = day.setdefault('separate', [])
+                if key not in sep:
+                    sep.append(key)
+                da.save_day(self.output_folder, day)
+            self.log(i18n.tr("Разметка {key} убрана из группы «{name}»", key=key,
+                             name=self._ribbon_label_style(card)[0]))
+        except Exception as e:
+            self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
+        self.need_update_attempts = True

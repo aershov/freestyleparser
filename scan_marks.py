@@ -422,6 +422,13 @@ class ScanMarksMixin:
         (pending, следующий свободный ряд)."""
         pending = [c for c in self.candidates if c['status'] == 'pending']
         self.candidate_vars.clear()
+        all_pending = pending
+        # фильтр по карточке ленты «Атлеты дня»: только её разметки,
+        # самые непохожие на группу - первыми
+        order = self.ribbon_filter_keys() if hasattr(self, 'ribbon_filter_keys') else None
+        if order is not None:
+            by_key = {rm.cand_key(c['file'], c['start']): c for c in pending}
+            pending = [by_key[k] for k in order if k in by_key]
         if pending:
             sep_frame = tk.Frame(self.attempts_scrollable_frame)
             sep_frame.grid(row=next_row, column=0, columnspan=max_cols, pady=(12, 2))
@@ -518,6 +525,8 @@ class ScanMarksMixin:
                     tip = i18n.tr("Атлет разметки (цвет - группа в ленте «Атлеты дня»).\n"
                                   "Клик - подтвердить или сменить для этой разметки.")
                     self._attach_tooltip(mlabel, f"⚠ {warn}\n\n{tip}" if warn else tip)
+                if order is not None:
+                    self.ribbon_tile_check(frame, ckey)
 
                 ccol += 1
                 if ccol >= max_cols:
@@ -525,4 +534,4 @@ class ScanMarksMixin:
                     crow += 1
 
             next_row = next_row + 2
-        return pending, next_row
+        return all_pending, next_row

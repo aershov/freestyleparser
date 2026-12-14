@@ -335,6 +335,55 @@ class AthleteAttribution:
         except Exception as e:
             self._app.log(f"Ошибка сохранения профилей сегментов: {e}", logging.ERROR)
 
+    # === Профили разметок скана до нарезки (candidate_profiles.npz) ===
+
+    @staticmethod
+    def candidate_profile_key(file, start):
+        """Ключ разметки: имя исходника + начало (как _candidate_key)."""
+        return f"{os.path.basename(str(file))}@{float(start):.2f}"
+
+    def candidate_store_file(self):
+        return os.path.join(self._app.output_folder, 'candidate_profiles.npz')
+
+    def load_candidate_profiles(self):
+        """{ключ разметки: {'vest', 'boat', 'version'}} - профили атлетов
+        разметок скана (athletes_enabled), для ленты «Атлеты дня» до нарезки.
+        Кешируется на папку дня."""
+        f = self.candidate_store_file()
+        cache = getattr(self, '_cand_profiles', None)
+        if cache is not None and cache[0] == f:
+            return cache[1]
+        store = {}
+        if os.path.exists(f):
+            try:
+                with np.load(f, allow_pickle=False) as d:
+                    versions = _read_versions(d, len(d['names']))
+                    for i, n in enumerate(d['names']):
+                        store[str(n)] = {'vest': d['vest'][i], 'boat': d['boat'][i]}
+                        if versions[i]:
+                            store[str(n)]['version'] = versions[i]
+            except Exception as e:
+                self._app.log(f"Ошибка загрузки профилей разметок: {e}", logging.WARNING)
+        self._cand_profiles = (f, store)
+        return store
+
+    def set_candidate_profile(self, file, start, profile):
+        """Сохраняет профиль разметки (из потока скана)."""
+        with self._assignments_lock:
+            store = self.load_candidate_profiles()
+            store[self.candidate_profile_key(file, start)] = profile
+            names = list(store)
+            try:
+                np.savez(self.candidate_store_file(), names=np.array(names),
+                         vest=np.array([store[n]['vest'] for n in names]),
+                         boat=np.array([store[n]['boat'] for n in names]),
+                         profile_version=_versions_array(store, names))
+            except Exception as e:
+                self._app.log(f"Ошибка сохранения профилей разметок: {e}", logging.ERROR)
+
+    def candidate_profile(self, file, start):
+        return self.load_candidate_profiles().get(self.candidate_profile_key(file, start))
+
     # === Банки и сравнение ===
 
     def base_banks(self):

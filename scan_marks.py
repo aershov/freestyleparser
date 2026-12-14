@@ -67,6 +67,11 @@ class ScanMarksMixin:
                 'status': 'pending',
             }
             self.candidates.append(cand)
+        # профиль атлета разметки по треку (athletes_enabled) - для ленты
+        # «Атлеты дня» до нарезки; при нарезке переходит в attempt_profiles
+        if getattr(attempt, 'profile', None) is not None:
+            self.attribution.set_candidate_profile(attempt.source_video,
+                                                   attempt.start, attempt.profile)
         # стоп-кадр - вне лока (ffmpeg-seek по исходнику, доли секунды):
         # единая логика превью - кадр, где атлет ближе всего к центру ROI
         if not self._save_attempt_still(attempt.source_video, thumb_path,
@@ -248,6 +253,9 @@ class ScanMarksMixin:
                     cut_windows.append((src, start, end))
                     if kind == 'cand':
                         it['status'] = 'cut'
+                        prof = self.attribution.candidate_profile(src, start)
+                        if prof is not None:
+                            store[name] = dict(prof)
                     else:
                         it['cut_as'] = name
                         prof = self._segment_profiles.get(it.get('key'))

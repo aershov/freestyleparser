@@ -12,7 +12,9 @@
                                 path, priority}],
                        migrations: {registry: {...}}}
     <uuid>.npz        образцы атлета: vest (N, 1664), boat (N, 18),
-                      quality (N), feature_version (N), created (N)
+                      quality (N), feature_version (N), created (N),
+                      source (N) - откуда образец ('' - неизвестно), чтобы
+                      «Сбросить» в ленте мог убрать образцы своей группы
     banks/<id>.npz    импортированные банки (формат export_bank)
 
 Ключ атлета - UUID, имя только для показа (атлетов можно переименовывать,
@@ -238,18 +240,22 @@ class AthleteLibrary:
         if not os.path.exists(f):
             return {'vest': np.zeros((0, VEST_DIM)), 'boat': np.zeros((0, BOAT_DIM)),
                     'quality': np.zeros(0), 'feature_version': np.array([], dtype=str),
-                    'created': np.array([], dtype=str)}
+                    'created': np.array([], dtype=str), 'source': np.array([], dtype=str)}
         with np.load(f, allow_pickle=False) as d:
-            return {k: d[k] for k in ('vest', 'boat', 'quality',
-                                       'feature_version', 'created')}
+            s = {k: d[k] for k in ('vest', 'boat', 'quality',
+                                    'feature_version', 'created')}
+            # файлы до появления source - образцы без источника
+            s['source'] = d['source'] if 'source' in d.files \
+                else np.array([''] * len(s['quality']))
+            return s
 
     def _save_samples(self, athlete_id, s):
         _atomic_write(self._samples_file(athlete_id),
                       lambda fh: np.savez(fh, **s))
 
-    def add_sample(self, athlete_id, vest, boat, quality=1.0):
-        """Добавляет образец. False - образец пустой (нет OSNet-части) и не
-        сохранён. Хранится не более MAX_SAMPLES лучших по quality
+    def add_sample(self, athlete_id, vest, boat, quality=1.0, source=''):
+        """Добавляет образец (source - откуда он, для remove_samples).
+        False - образец пустой (нет OSNet-части) и не сохранён. Хранится не более MAX_SAMPLES лучших по quality
         (при равенстве - свежие)."""
         a = self._athlete(athlete_id)
         vest = np.asarray(vest, dtype=float).reshape(-1)
@@ -265,7 +271,8 @@ class AthleteLibrary:
              'boat': np.vstack([s['boat'], boat]),
              'quality': np.append(s['quality'], float(quality)),
              'feature_version': np.append(s['feature_version'], FEATURE_VERSION),
-             'created': np.append(s['created'], now)}
+             'created': np.append(s['created'], now),
+             'source': np.append(s['source'], str(source or ''))}
         n = len(s['quality'])
         if n > MAX_SAMPLES:
             # по quality убыв., при равенстве - более поздний индекс (свежее)
@@ -276,6 +283,23 @@ class AthleteLibrary:
         a['last_seen'] = now
         self._save_index()
         return True
+
+    def remove_samples(self, athlete_id, sources):
+        """Удаляет образцы атлета с source из sources. -> сколько удалено."""
+        self._athlete(athlete_id)
+        sources = {str(x) for x in sources if x}
+        s = self._load_samples(athlete_id)
+        keep = [i for i, src in enumerate(s['source']) if str(src) not in sources]
+        removed = len(s['quality']) - len(keep)
+        if removed:
+            self._save_samples(athlete_id, {k: v[keep] for k, v in s.items()})
+            self._matching_cache = None
+        return removed
+
+    def sample_count(self, athlete_id):
+        """Всего образцов атлета (любой версии признаков)."""
+        self._athlete(athlete_id)
+        return len(self._load_samples(athlete_id)['quality'])
 
     def samples(self, athlete_id):
         """Образцы совместимой версии признаков:

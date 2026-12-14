@@ -245,3 +245,32 @@ def test_version_key():
     assert al._version_key('1.10') > al._version_key('1.9')
     assert al._version_key(2) > al._version_key('1.9.9')
     assert al._version_key('1.0') == al._version_key(1)
+
+
+def test_sample_source_and_remove(tmp_path):
+    lib = AthleteLibrary(str(tmp_path))
+    aid = lib.create('Анна')
+    v = np.zeros(al.VEST_DIM)
+    v[al.HSV_DIM:] = 1.0
+    lib.add_sample(aid, v, None, source='d/a@1.00')
+    lib.add_sample(aid, v, None, source='d/b@2.00')
+    lib.add_sample(aid, v, None)
+    assert lib.sample_count(aid) == 3
+    assert lib.remove_samples(aid, ['d/a@1.00', 'x', '']) == 1
+    assert lib.sample_count(aid) == 2
+    assert lib.remove_samples(aid, []) == 0
+
+
+def test_old_samples_file_without_source(tmp_path):
+    lib = AthleteLibrary(str(tmp_path))
+    aid = lib.create('Анна')
+    v = np.zeros(al.VEST_DIM)
+    v[al.HSV_DIM:] = 1.0
+    lib.add_sample(aid, v, None)
+    f = lib._samples_file(aid)
+    with np.load(f) as d:
+        old = {k: d[k] for k in d.files if k != 'source'}
+    np.savez(f, **old)
+    assert lib.sample_count(aid) == 1
+    lib.add_sample(aid, v, None, source='d/a@1.00')
+    assert lib.remove_samples(aid, ['d/a@1.00']) == 1 and lib.sample_count(aid) == 1

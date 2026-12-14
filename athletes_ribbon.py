@@ -59,8 +59,13 @@ class AthletesRibbonMixin:
         lib = self._ribbon_library()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
         day = da.load_day(self.output_folder)
+        selected = {k for k, c in pending.items() if c.get('selected')}
+        self._ribbon_selected_at_render = selected
         return rm.build_cards(list(pending), profiles, day['attempts'],
-                              lib.matching_banks(), names)
+                              lib.matching_banks(), names, selected=selected)
+
+    def _ribbon_day_tag(self):
+        return os.path.basename(os.path.normpath(self.output_folder))
 
     # === Отрисовка ===
 
@@ -179,6 +184,9 @@ class AthletesRibbonMixin:
         if not vars_:
             return
         selected = self._ribbon_selected()
+        if selected != getattr(self, '_ribbon_selected_at_render', selected):
+            # отметки меняют состав тренировки - подписи пересчитываются
+            self.need_update_attempts = True
         try:
             for card, var in vars_:
                 var.set(rm.card_check_state(card, selected))
@@ -260,20 +268,19 @@ class AthletesRibbonMixin:
         """Выбор имени = подтверждение: атлет в библиотеке (найти/создать),
         лучшие образцы группы - в библиотеку, разметки группы - confirmed
         в athletes.yaml дня."""
-        import athlete_library as al
         import day_athletes as da
         try:
             lib = self._ribbon_library()
-            aid = rm.resolve_athlete(lib, key, name)
             profiles = self.attribution.load_candidate_profiles()
-            added = 0
-            for k, q in rm.best_samples(profiles, card['members'], al.MAX_SAMPLES):
-                p = profiles[k]
-                if lib.add_sample(aid, p['vest'], p['boat'], quality=q):
-                    added += 1
             with self._ribbon_lock_obj():
                 day = da.load_day(self.output_folder)
-                rm.assign(day, card['members'], aid)
+                if card['level'] == rm.CONFIRMED:
+                    # переименование группы: прежнее подтверждение и его
+                    # образцы снимаются
+                    rm.reset(day, card['members'], lib, self._ribbon_day_tag())
+                aid, created = rm.resolve_athlete(lib, key, name)
+                added = rm.confirm(lib, day, self._ribbon_day_tag(), card['members'],
+                                   profiles, aid, created)
                 da.save_day(self.output_folder, day)
             self.log(i18n.tr("Атлет {name}: {n} разметок, образцов в библиотеку: {k}",
                              name=lib.name(aid), n=len(card['members']), k=added))
@@ -282,13 +289,21 @@ class AthletesRibbonMixin:
         self.need_update_attempts = True
 
     def _ribbon_reset(self, card):
-        """Снимает подтверждение с разметок карточки (образцы в библиотеке
-        остаются)."""
+        """Снимает подтверждение с разметок карточки и убирает из
+        библиотеки образцы, добавленные из них (атлет, созданный этим
+        подтверждением и оставшийся без образцов, удаляется)."""
         import day_athletes as da
-        with self._ribbon_lock_obj():
-            day = da.load_day(self.output_folder)
-            rm.reset(day, card['members'])
-            da.save_day(self.output_folder, day)
+        try:
+            with self._ribbon_lock_obj():
+                day = da.load_day(self.output_folder)
+                removed, forgotten = rm.reset(day, card['members'], self._ribbon_library(),
+                                              self._ribbon_day_tag())
+                da.save_day(self.output_folder, day)
+            self.log(i18n.tr("Подтверждение снято: {n} разметок, образцов убрано: {k}, "
+                             "атлетов удалено: {a}", n=len(card['members']),
+                             k=removed, a=len(forgotten)))
+        except Exception as e:
+            self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
 
     # === Нарезка ===

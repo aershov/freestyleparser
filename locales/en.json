@@ -475,5 +475,6 @@
   "Сбросить": "Reset",
   "Узнавать атлетов": "Recognize athletes",
   "возможно, это {name}": "maybe {name}",
-  "—— Атлеты дня ({n}) ——": "—— Athletes of the day ({n}) ——"
+  "—— Атлеты дня ({n}) ——": "—— Athletes of the day ({n}) ——",
+  "Подтверждение снято: {n} разметок, образцов убрано: {k}, атлетов удалено: {a}": "Confirmation removed: {n} marks, samples removed: {k}, athletes deleted: {a}"
 }

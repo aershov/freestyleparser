@@ -94,7 +94,8 @@ def test_apply_suggestions_levels():
     data = {'attempts': {}}
     da.set_attempt(data, '0004.mp4', 'B', tm.CONFIRMED)
     da.set_attempt(data, '0003.mp4', 'A', tm.SUGGESTED, 0.9, level='auto')   # устарела
-    counts = tm.apply_suggestions(data, profiles, banks, sorted(profiles) + ['0009.mp4'])
+    counts = tm.apply_suggestions(data, profiles, banks, sorted(profiles) + ['0009.mp4'],
+                                  roster={'A', 'B'})
     a = data['attempts']
     assert a['0004.mp4']['status'] == tm.CONFIRMED                 # не тронута
     assert '0003.mp4' not in a                                     # C только в банке
@@ -107,7 +108,7 @@ def test_apply_suggestions_levels():
         banks['A2'] = {'name': 'A2', 'vest': [twin / np.linalg.norm(twin)],
                        'boat': [banks['A']['boat'][0]]}
         s = ag.suggest_names([{'members': ['x']}], {'x': profiles['0001.mp4']}, banks)[0]
-        tm.apply_suggestions(data, profiles, banks, ['0001.mp4'])
+        tm.apply_suggestions(data, profiles, banks, ['0001.mp4'], roster={'A', 'A2', 'B'})
         if s['level'] == ag.LEVEL_HINT:
             assert a['0001.mp4']['level'] == 'hint'
             break
@@ -230,3 +231,55 @@ def test_prune_day_athletes(tmp_path):
     assert set(da.load_day(str(tmp_path))['attempts']) == {'0001.mp4', 'CAM.MTS@12.00'}
     assert h._prune_day_athletes(['0001.mp4']) == 1
     assert set(da.load_day(str(tmp_path))['attempts']) == {'CAM.MTS@12.00'}
+
+
+def test_roster_rules():
+    """Автоярлык - только атлету состава; вне состава и без состава -
+    подсказка на проверку."""
+    bases = {'A': _base(1), 'B': _base(2)}
+    banks = _banks(bases, {'A': 2, 'B': 9}, ['A', 'B'])
+    profiles = {'0001.mp4': _prof(bases['A'], 1, 2), '0002.mp4': _prof(bases['B'], 2, 9)}
+    names = sorted(profiles)
+
+    # состава нет (в дне ничего не подтверждено) - всё на проверку
+    data = {'attempts': {}}
+    counts = tm.apply_suggestions(data, profiles, banks, names)
+    assert counts['auto'] == 0 and counts['hint'] == 2
+    assert data['attempts']['0001.mp4']['athlete'] == 'A'
+    assert tm.tile_label(data['attempts'], '0001.mp4')[0] == tm.LABEL_HINT
+
+    # состав по подтверждённой попытке A: A - авто, B (вне состава) - подсказка
+    data = {'attempts': {}}
+    da.set_attempt(data, '0009.mp4', 'A', tm.CONFIRMED)
+    assert tm.day_roster(data) == {'A'}
+    counts = tm.apply_suggestions(data, profiles, banks, names)
+    assert data['attempts']['0001.mp4']['level'] == 'auto'
+    assert data['attempts']['0002.mp4'] == {'athlete': 'B', 'status': tm.SUGGESTED,
+                                            'sim': data['attempts']['0002.mp4']['sim'],
+                                            'level': 'hint'}
+    assert counts['auto'] == 1 and counts['hint'] == 1
+
+    # отмеченная карточка ленты добавляет в состав
+    assert tm.day_roster(data, extra={'B'}) == {'A', 'B'}
+    tm.apply_suggestions(data, profiles, banks, names, roster={'A', 'B'})
+    assert data['attempts']['0002.mp4']['level'] == 'auto'
+
+
+def test_old_profiles_not_compared():
+    """Профиль старой версии (без version) с банками не сравнивается:
+    ни подсказок, ни кандидатов в меню; в ленту/библиотеку не идёт."""
+    import ribbon_model as rm
+    bases = {'A': _base(1)}
+    banks = _banks(bases, {'A': 2}, ['A'])
+    old = dict(_prof(bases['A'], 1, 2), version=None)
+    assert tm.attempt_candidates(old, banks) == []
+    data = {'attempts': {}}
+    counts = tm.apply_suggestions(data, {'0001.mp4': old}, banks, ['0001.mp4'], roster={'A'})
+    assert data['attempts'] == {} and counts['auto'] == counts['hint'] == 0
+    assert rm.build_cards(['c@1.00'], {'c@1.00': old}, {}, banks) == []
+    assert ag.comparable({'x': old, 'y': _prof(bases['A'], 2, 2)}).keys() == {'y'}
+
+
+def test_profile_version_matches_track_profile():
+    import track_profile
+    assert ag.PROFILE_VERSION == track_profile.PROFILE_VERSION

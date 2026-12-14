@@ -24,12 +24,23 @@ AUTO_THRESHOLD = 0.88    # присвоить молча
 AUTO_MARGIN = 0.03       # ... и отрыв от второго кандидата
 HINT_THRESHOLD = 0.85    # подсказать (пользователь подтверждает)
 HINT_MARGIN = 0.01
-W_BOAT = 0.15            # вклад лодки (как AthleteAttribution.W_BOAT)
+W_BOAT = 0.15            # вклад лодки в похожесть
 
 LEVEL_AUTO, LEVEL_HINT, LEVEL_NONE = 'auto', 'hint', 'none'
 
+# Сравниваются только профили одной версии: образцы библиотеки - профили
+# по треку (track_profile.PROFILE_VERSION); старые зонные профили той же
+# размерности (без версии) с ними несравнимы.
+PROFILE_VERSION = 'track/v1'
 
-# === Похожесть (как AthleteAttribution.attempt_athlete_sim) ===
+
+def comparable(profiles, version=PROFILE_VERSION):
+    """Профили нужной версии: {ключ: профиль} без старых/чужих."""
+    return {k: p for k, p in (profiles or {}).items()
+            if p is not None and p.get('version') == version}
+
+
+# === Похожесть ===
 
 def _prep(vests, boats):
     """-> (V L2-нормированные строки, B нормированные по сумме, топ-бин,
@@ -45,7 +56,7 @@ def _prep(vests, boats):
 
 def _sim(Pa, Pb, w_boat):
     """Похожесть каждой строки a с каждой строкой b (a - «попытка», b -
-    «образец банка»), формула attempt_athlete_sim для одного образца:
+    «образец банка»):
     (1 - w) * cos(OSNet+жилет) + w * [лодка того же цвета ±1 бин];
     у попытки без лодки - только косинус."""
     Va, ta, ha = Pa
@@ -138,8 +149,7 @@ def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
 
 def _group_scores(group, profiles, banks, w_boat):
     """{ключ банка: похожесть группы} - среднее по попыткам группы от
-    похожести попытки на банк (max по образцам банка, как
-    attempt_athlete_sim)."""
+    похожести попытки на банк (max по образцам банка)."""
     members = group['members']
     P = _prep([profiles[n]['vest'] for n in members], [profiles[n]['boat'] for n in members])
     scores = {}

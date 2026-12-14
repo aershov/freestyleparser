@@ -109,7 +109,7 @@ def _atomic_write(path, write):
 
 
 def _norm_samples(vests, boats):
-    """Нормировка как в AthleteAttribution: vest по L2, boat по сумме."""
+    """Нормировка: vest по L2, boat по сумме."""
     return {'vest': [v / max(np.linalg.norm(v), 1e-9) for v in vests],
             'boat': [b / max(b.sum(), 1e-9) for b in boats]}
 
@@ -493,7 +493,7 @@ class AthleteLibrary:
     # === Сопоставление ===
 
     def matching_banks(self):
-        """Банки для AthleteAttribution.attempt_athlete_sim:
+        """Банки для сравнения (athlete_groups._group_scores):
         {key: {'name', 'vest': [норм. векторы], 'boat': [...], 'source'}}.
         key - uuid локального атлета или '<bank_id>:<athlete_id>'.
         Приоритет: личная библиотека > банки по priority (меньше - выше):

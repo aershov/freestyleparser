@@ -20,7 +20,7 @@ def _prof(base, k, boat_bin):
     v = base + 0.25 * np.random.default_rng(1000 + k).normal(size=DIM) / np.sqrt(DIM)
     b = np.zeros(18)
     b[boat_bin] = 1.0
-    return {'vest': v / np.linalg.norm(v), 'boat': b}
+    return {'vest': v / np.linalg.norm(v), 'boat': b, 'version': 'track/v1'}
 
 
 @pytest.fixture

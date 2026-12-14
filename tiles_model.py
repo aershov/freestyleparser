@@ -79,23 +79,69 @@ def filter_attempts(names, day_attempts, flt, canonical=None):
 
 
 def attempt_candidates(profile, banks, limit=5, w_boat=ag.W_BOAT):
-    """Кандидаты для одной попытки: [(ключ банка, похожесть)] по убыванию."""
-    if profile is None or not banks:
+    """Кандидаты для одной попытки: [(ключ банка, похожесть)] по убыванию
+    (профиль старой версии с банками не сравнивается - пусто)."""
+    if profile is None or not banks or profile.get('version') != ag.PROFILE_VERSION:
         return []
     scores = ag._group_scores({'members': ['x']}, {'x': profile}, banks, w_boat)
     return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
 
 
+def day_roster(day_data, canonical=None, extra=()):
+    """Состав дня: атлеты с подтверждёнными попытками/разметками в
+    athletes.yaml дня + extra (отмеченные карточки ленты)."""
+    roster = set()
+    for a in (day_data.get('attempts') or {}).values():
+        if a and a.get('status') == CONFIRMED and a.get('athlete'):
+            aid = canonical(a['athlete']) if canonical else a['athlete']
+            if aid:
+                roster.add(aid)
+    roster.update(x for x in extra if x)
+    return roster
+
+
+def suggest_for(profile, banks, roster, w_boat=ag.W_BOAT):
+    """Подсказка одной попытке с учётом состава дня.
+
+    Внутри дня большинство людей может не быть в библиотеке, и их уверенно
+    путает с похожими известными (замер 2026-08-22), поэтому:
+    - состава нет - любое совпадение только подсказка (на проверку);
+    - автоярлык - только атлету из состава, и если вне состава нет
+      совпадения сильнее;
+    - совпадение вне состава - подсказка («возможно, это X»).
+    -> (ключ атлета | None, похожесть, уровень)."""
+    one = ([{'members': ['x']}], {'x': profile})
+    free = ag.suggest_names(*one, banks, w_boat=w_boat)[0]
+    if not roster:
+        if free['level'] == ag.LEVEL_NONE:
+            return None, free['score'], ag.LEVEL_NONE
+        return free['athlete'], free['score'], ag.LEVEL_HINT
+    s = ag.suggest_names(*one, banks, roster=roster, w_boat=w_boat)[0]
+    outside = free['level'] != ag.LEVEL_NONE and free['athlete'] not in roster \
+        and free['score'] > s['score']
+    if s['level'] == ag.LEVEL_AUTO and not outside and s['not_in_roster'] is None:
+        return s['athlete'], s['score'], ag.LEVEL_AUTO
+    if outside:
+        return free['athlete'], free['score'], ag.LEVEL_HINT
+    if s['level'] != ag.LEVEL_NONE:
+        return s['athlete'], s['score'], ag.LEVEL_HINT
+    return None, s['score'], ag.LEVEL_NONE
+
+
 def apply_suggestions(day_data, profiles, banks, names, canonical=None,
-                      w_boat=ag.W_BOAT):
-    """Раскладка подсказок по попыткам names с профилем: auto -> suggested
-    level auto, hint -> suggested level hint, иначе прежняя подсказка
-    снимается. Подтверждённые не трогаются. Ключи банков - локальные
-    uuid (атлеты банков без локального - пропускаются: подсказка должна
-    указывать на атлета библиотеки).
+                      w_boat=ag.W_BOAT, roster=None):
+    """Раскладка подсказок по попыткам names с профилем текущей версии
+    (suggest_for): auto -> suggested level auto, hint -> suggested level
+    hint, иначе прежняя подсказка снимается. Подтверждённые не трогаются.
+    Ключи банков - локальные uuid (атлеты банков без локального -
+    пропускаются: подсказка должна указывать на атлета библиотеки).
+    roster - состав дня (None - day_roster(day_data)).
     -> {'auto': n, 'hint': n, 'none': n, 'confirmed': n}."""
     counts = {LABEL_AUTO: 0, LABEL_HINT: 0, LABEL_NONE: 0, LABEL_CONFIRMED: 0}
     local = {k: v for k, v in banks.items() if ':' not in str(k)}
+    profiles = ag.comparable(profiles)
+    if roster is None:
+        roster = day_roster(day_data, canonical)
     for n in names:
         cur = entry(day_data['attempts'], n, canonical)
         if cur is not None and cur.get('status') == CONFIRMED:
@@ -104,14 +150,13 @@ def apply_suggestions(day_data, profiles, banks, names, canonical=None,
         p = profiles.get(n)
         if p is None:
             continue
-        s = ag.suggest_names([{'members': ['x']}], {'x': p}, local, w_boat=w_boat)[0]
-        if s['level'] == ag.LEVEL_NONE:
+        aid, score, level = suggest_for(p, local, roster, w_boat)
+        if level == ag.LEVEL_NONE:
             day_data['attempts'].pop(n, None)
             counts[LABEL_NONE] += 1
             continue
-        da.set_attempt(day_data, n, s['athlete'], SUGGESTED, sim=s['score'],
-                       level=s['level'])
-        counts[s['level']] += 1
+        da.set_attempt(day_data, n, aid, SUGGESTED, sim=score, level=level)
+        counts[level] += 1
     return counts
 
 

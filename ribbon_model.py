@@ -67,6 +67,7 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
     'score', 'candidates': [(ключ, имя, похожесть)], 'similar_to':
     (uuid, имя, похожесть) | None, 'maybe': (ключ, имя) | None}]."""
     names = dict(names or {})
+    profiles = ag.comparable(profiles)   # старые профили с банками не сравниваются
     keys = [k for k in keys if k in profiles]
     confirmed = {}
     rest = []
@@ -208,7 +209,8 @@ def confirm(library, day_data, day_tag, members, profiles, athlete_id, created,
     ['created_athletes'] (для reset). -> число добавленных образцов."""
     import athlete_library as al
     added = 0
-    for k, q in best_samples(profiles, members, limit or al.MAX_SAMPLES):
+    # в библиотеку - только профили текущей версии (track/v1)
+    for k, q in best_samples(ag.comparable(profiles), members, limit or al.MAX_SAMPLES):
         p = profiles[k]
         if library.add_sample(athlete_id, p['vest'], p['boat'], quality=q,
                               source=sample_source(day_tag, k)):

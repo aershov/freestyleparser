@@ -329,14 +329,16 @@ class AthletesTilesMixin:
             self._save_profile_store(store)
             lib = self._ribbon_library()
             tag = self._ribbon_day_tag()
+            ribbon_roster = self._ribbon_roster(lib)
             with self._day_lock():
                 import day_athletes as da
                 day = da.load_day(folder)
                 tm.canonicalize_day(day, lib.canonical)
                 seeded = tm.seed_samples(lib, day, tag, store, clips,
                                          track_profile.PROFILE_VERSION, lib.canonical)
+                roster = tm.day_roster(day, lib.canonical, ribbon_roster)
                 counts = tm.apply_suggestions(day, store, lib.matching_banks(), clips,
-                                              lib.canonical)
+                                              lib.canonical, roster=roster)
                 da.save_day(folder, day)
             self._progress_percent = 100.0
             self.log(i18n.tr("Атлеты определены за {sec:.0f}с: подтверждено {c}, "
@@ -384,3 +386,23 @@ class AthletesTilesMixin:
             if gone:
                 da.save_day(folder, day)
         return len(gone)
+
+    def _ribbon_roster(self, lib):
+        """Атлеты отмеченных карточек ленты (все разметки карточки
+        отмечены) - часть состава дня."""
+        try:
+            pending = self._ribbon_pending()
+            if not pending:
+                return set()
+            import day_athletes as da
+            profiles = self.attribution.load_candidate_profiles()
+            selected = {k for k, c in pending.items() if c.get('selected')}
+            names = {k: a.get('name') for k, a in lib.athletes().items()}
+            cards = rm.build_cards(list(pending), profiles,
+                                   da.load_day(self.output_folder)['attempts'],
+                                   lib.matching_banks(), names, selected=selected)
+        except Exception:
+            return set()
+        return {c['athlete'] for c in cards
+                if c['athlete'] and c['level'] in (rm.CONFIRMED, 'auto')
+                and c['members'] and all(m in selected for m in c['members'])}

@@ -25,6 +25,15 @@ AUTO_MARGIN = 0.03       # ... и отрыв от второго кандида�
 HINT_THRESHOLD = 0.85    # подсказать (пользователь подтверждает)
 HINT_MARGIN = 0.01
 W_BOAT = 0.15            # вклад лодки в похожесть
+# Цвет лодки «без воды» (track_profile.boat_signature, профиль 'boat2') -
+# только для групп дня: у обеих попыток цвет надёжен и различается -
+# штраф, совпадает - бонус. Замер (22.08 / 25.08, порог групп 0.89):
+# действий 72 -> 63 / 47 -> 45, попыток в чужих группах не больше.
+# Подсказки имён его не используют.
+BOAT2_REL = 0.6          # надёжность: min(1, 2 * доля чистых пикселей) * пик ±1 бин
+BOAT2_DMAX = 2           # «тот же цвет»: hue в пределах ±2 бинов из 36
+BOAT2_PENALTY = 0.2
+BOAT2_BONUS = 0.05
 
 LEVEL_AUTO, LEVEL_HINT, LEVEL_NONE = 'auto', 'hint', 'none'
 
@@ -81,6 +90,37 @@ def sim_matrix(profiles, names, w_boat=W_BOAT):
     return S
 
 
+def boat2_color(profile):
+    """-> (бин hue 0..35, надёжность 0..1) цвета лодки без воды или None."""
+    b = (profile or {}).get('boat2')
+    if b is None:
+        return None
+    b = np.asarray(b, dtype=float)
+    hist, kf = b[:-1], float(b[-1])
+    n = len(hist)
+    if n == 0 or hist.sum() <= 0:
+        return None
+    hist = hist / hist.sum()
+    t = int(np.argmax(hist))
+    peak = hist[t] + hist[(t - 1) % n] + hist[(t + 1) % n]
+    return t, min(1.0, 2.0 * kf) * float(peak)
+
+
+def boat2_adjust(profiles, names):
+    """Поправка к матрице похожести за цвет лодки (только надёжный у обеих)."""
+    cols = [boat2_color(profiles[n]) for n in names]
+    A = np.zeros((len(names), len(names)))
+    idx = [i for i, c in enumerate(cols) if c is not None and c[1] >= BOAT2_REL]
+    for a in idx:
+        for b in idx:
+            if a == b:
+                continue
+            d = abs(cols[a][0] - cols[b][0])
+            d = min(d, 36 - d)
+            A[a, b] = -BOAT2_PENALTY if d > BOAT2_DMAX else BOAT2_BONUS
+    return A
+
+
 # === Группы ===
 
 def _average_linkage(S, threshold):
@@ -128,7 +168,7 @@ def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
     if len(names) == 1:
         return [{'members': names, 'representative': names[0], 'cohesion': 1.0}]
     S = sim_matrix(profiles, names, w_boat)
-    idx = _average_linkage(S, threshold)
+    idx = _average_linkage(S + boat2_adjust(profiles, names), threshold)
     groups = []
     for members in idx:
         sub = S[np.ix_(members, members)]

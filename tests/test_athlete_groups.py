@@ -209,3 +209,33 @@ def test_boat2_roundtrip_both_stores(tmp_path):
                             '0002.mp4': {'vest': v, 'boat': np.zeros(18)}})
     store = aa2.load_profile_store()
     assert np.allclose(store['0001.mp4']['boat2'], b2) and 'boat2' not in store['0002.mp4']
+
+
+def _b2(bin_, kf=0.8):
+    b = np.zeros(37)
+    b[bin_], b[-1] = 1.0, kf
+    return b
+
+
+def test_boat2_rule_only_for_groups():
+    """Одинаковая одежда, разные надёжные цвета лодок - разные группы;
+    без цвета лодки - одна. Ненадёжный цвет не влияет."""
+    base = np.ones(DIM) / np.sqrt(DIM)
+    rng = np.random.default_rng(3)
+
+    def prof(b2=None):
+        v = base + 0.002 * rng.normal(size=DIM)
+        p = {'vest': v, 'boat': np.zeros(18), 'version': 'track/v1'}
+        if b2 is not None:
+            p['boat2'] = b2
+        return p
+    same = {'a': prof(), 'b': prof(), 'c': prof(), 'd': prof()}
+    assert len(ag.group_attempts(same, 0.8)) == 1
+    red_blue = {'a': prof(_b2(0)), 'b': prof(_b2(1)), 'c': prof(_b2(20)), 'd': prof(_b2(21))}
+    groups = ag.group_attempts(red_blue, 0.8)
+    assert sorted(sorted(g['members']) for g in groups) == [['a', 'b'], ['c', 'd']]
+    weak = {'a': prof(_b2(0, kf=0.05)), 'b': prof(_b2(20, kf=0.05)), 'c': prof()}
+    assert len(ag.group_attempts(weak, 0.8)) == 1
+    # похожесть для подсказок имён - без поправки
+    S = ag.sim_matrix(red_blue, ['a', 'c'])
+    assert S[0, 1] > 0.8

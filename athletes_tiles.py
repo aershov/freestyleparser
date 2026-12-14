@@ -6,6 +6,7 @@
   выбор = подтверждение + образец в библиотеку; при нескольких
   отмеченных плитках имя назначается всем отмеченным;
 - фильтры над сеткой: Все · Без атлета · На проверку · <Имя>;
+- «Определить атлетов»: профили клипов по треку + подсказки;
 - при открытии дня - однократный перенос mapping.yaml/assignments.yaml.
 
 Логика без UI - tiles_model.py / ribbon_model.py. Методы приложения -
@@ -14,7 +15,10 @@
 
 import logging
 import os
+import time
 import tkinter as tk
+import traceback
+from tkinter import messagebox
 
 import i18n
 import ribbon_model as rm
@@ -107,6 +111,13 @@ class AthletesTilesMixin:
         for aid, n in sorted(counts['athletes'].items(),
                              key=lambda kv: (-kv[1], self._athlete_name(kv[0]).casefold())):
             chip(f"{self._athlete_name(aid)} ({n})", (tm.F_ATHLETE, aid))
+        det = tk.Button(bar, text=i18n.tr("Определить атлетов"),
+                        command=self.start_detect_athletes)
+        det.pack(side=tk.RIGHT, padx=2)
+        self._attach_tooltip(det, i18n.tr(
+            "Для нарезанных попыток дня: запомнить внешность атлета\n"
+            "каждого клипа и подписать попытки по библиотеке атлетов.\n"
+            "Подтверждённые подписи не меняются."))
 
     def _set_athletes_filter(self, flt):
         self._athletes_filter = flt
@@ -259,3 +270,81 @@ class AthletesTilesMixin:
         except Exception as e:
             self.log(i18n.tr("Ошибка подписи атлета: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
+
+    # === «Определить атлетов» ===
+
+    def start_detect_athletes(self):
+        if self.processing:
+            messagebox.showinfo(i18n.tr("Информация"),
+                                i18n.tr("Идёт обработка - дождитесь завершения."))
+            return
+        self.processing = True
+        self._progress_percent = 0.0
+        self._lock_run_buttons()
+        self._start_worker(self._detect_athletes_worker)
+
+    def _detect_athletes_worker(self):
+        """Профили клипов без track/v1 (по треку, ROI дня) -> образцы из
+        подтверждённых -> подсказки auto/hint остальным."""
+        import track_profile
+        t0 = time.time()
+        try:
+            folder = self.output_folder
+            day = self._load_day_athletes()
+            store = self._load_profile_store()
+            clips = sorted(f for f in os.listdir(folder) if f.endswith('.mp4'))
+            # подписи дня на клипы, которых нет на диске
+            for n in sorted(set(day['attempts']) - set(clips)):
+                if not rm.is_cand_key(n):
+                    self.log(i18n.tr("  {name}: клипа нет на диске - пропущен", name=n))
+            todo = tm.needs_profile(store, clips, track_profile.PROFILE_VERSION)
+            self.log(i18n.tr("Определить атлетов: клипов {n}, считать профиль: {k}",
+                             n=len(clips), k=len(todo)))
+            model = embedder = None
+            if todo:
+                import attempts_v2
+                model = attempts_v2._get_model()
+                embedder = attempts_v2._get_embedder(attempts_v2.default_device())
+            for i, name in enumerate(todo):
+                if not self.processing:
+                    self.log(i18n.tr("Определение атлетов остановлено: {done} из {total}",
+                                     done=i, total=len(todo)), logging.WARNING)
+                    break
+                self._progress_percent = 90.0 * i / max(1, len(todo))
+                path = os.path.join(folder, name)
+                if not os.path.exists(path):
+                    self.log(i18n.tr("  {name}: клипа нет на диске - пропущен", name=name))
+                    continue
+                prof = track_profile.profile_from_clip_track(path, self.roi, model, embedder)
+                if prof is None:
+                    self.log(i18n.tr("  {name}: атлет в клипе не найден", name=name))
+                    continue
+                store[name] = {'vest': prof['vest'], 'boat': prof['boat'],
+                               'version': prof['profile_version']}
+                if i % 10 == 9 or i == len(todo) - 1:
+                    self._save_profile_store(store)
+            self._save_profile_store(store)
+            lib = self._ribbon_library()
+            tag = self._ribbon_day_tag()
+            with self._day_lock():
+                import day_athletes as da
+                day = da.load_day(folder)
+                tm.canonicalize_day(day, lib.canonical)
+                seeded = tm.seed_samples(lib, day, tag, store, clips,
+                                         track_profile.PROFILE_VERSION, lib.canonical)
+                counts = tm.apply_suggestions(day, store, lib.matching_banks(), clips,
+                                              lib.canonical)
+                da.save_day(folder, day)
+            self._progress_percent = 100.0
+            self.log(i18n.tr("Атлеты определены за {sec:.0f}с: подтверждено {c}, "
+                             "подсказок {a} + «?» {h}, без атлета {none}; образцов "
+                             "из подтверждённых: {s}", sec=time.time() - t0,
+                             c=counts['confirmed'], a=counts['auto'], h=counts['hint'],
+                             none=counts['none'], s=seeded))
+        except Exception as e:
+            self.log(i18n.tr("Ошибка определения атлетов: {err} {trace}", err=e,
+                             trace=traceback.format_exc()), logging.ERROR)
+        finally:
+            self.processing = False
+            self.need_update_attempts = True
+            self.post_ui(lambda: self._after_worker_ui(False))

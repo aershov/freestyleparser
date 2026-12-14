@@ -488,5 +488,13 @@
   "Ошибка подписи атлета: {err}": "Athlete label error: {err}",
   "Подпись снята: попыток {n}, образцов убрано: {k}": "Label removed: {n} attempts, samples removed: {k}",
   "Подсказка - клик, чтобы подтвердить": "Suggestion - click to confirm",
-  "Убрать": "Remove"
+  "Убрать": "Remove",
+  "  {name}: атлет в клипе не найден": "  {name}: no athlete found in the clip",
+  "  {name}: клипа нет на диске - пропущен": "  {name}: clip is not on disk - skipped",
+  "Атлеты определены за {sec:.0f}с: подтверждено {c}, подсказок {a} + «?» {h}, без атлета {none}; образцов из подтверждённых: {s}": "Athletes detected in {sec:.0f}s: confirmed {c}, suggestions {a} + \"?\" {h}, no athlete {none}; samples from confirmed: {s}",
+  "Для нарезанных попыток дня: запомнить внешность атлета\nкаждого клипа и подписать попытки по библиотеке атлетов.\nПодтверждённые подписи не меняются.": "For the day's cut attempts: remember what the athlete in each\nclip looks like and label attempts from the athlete library.\nConfirmed labels are not changed.",
+  "Определение атлетов остановлено: {done} из {total}": "Athlete detection stopped: {done} of {total}",
+  "Определить атлетов": "Detect athletes",
+  "Определить атлетов: клипов {n}, считать профиль: {k}": "Detect athletes: {n} clips, profiles to compute: {k}",
+  "Ошибка определения атлетов: {err} {trace}": "Athlete detection error: {err} {trace}"
 }

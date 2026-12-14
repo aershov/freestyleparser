@@ -13,7 +13,7 @@
 - подсказка 0.85 / 0.01: на соревновании 87% верных подсказок, ~1% неверных;
 - группы 0.89: 49 групп на 23 атлета, ~4 смешанных.
 
-Чистый numpy (+ scipy для иерархической кластеризации, лениво), строк UI
+Чистый numpy (кластеризация без scipy), строк UI
 нет. Профиль попытки: {'vest': вектор 1664 (HSV + OSNet), 'boat': 18 бинов}.
 """
 
@@ -72,6 +72,37 @@ def sim_matrix(profiles, names, w_boat=W_BOAT):
 
 # === Группы ===
 
+def _average_linkage(S, threshold):
+    """Иерархическая кластеризация average linkage (UPGMA) по матрице
+    похожести: сливаем пару кластеров с наибольшей средней похожестью,
+    пока она >= threshold. То же, что scipy linkage('average') + fcluster
+    по расстоянию 1 - threshold, но без scipy (в CI его нет).
+    -> список кластеров (списки индексов по возрастанию)."""
+    n = len(S)
+    sim = np.array(S, dtype=float)
+    np.fill_diagonal(sim, -np.inf)
+    size = np.ones(n)
+    clusters = {i: [i] for i in range(n)}
+    active = np.ones(n, dtype=bool)
+    while active.sum() > 1:
+        masked = np.where(active[:, None] & active[None, :], sim, -np.inf)
+        i, j = np.unravel_index(int(np.argmax(masked)), masked.shape)
+        if masked[i, j] < threshold:
+            break
+        i, j = min(i, j), max(i, j)
+        # средняя похожесть нового кластера с остальными - взвешенная по размерам
+        row = (sim[i] * size[i] + sim[j] * size[j]) / (size[i] + size[j])
+        sim[i, :] = row
+        sim[:, i] = row
+        sim[i, i] = -np.inf
+        active[j] = False
+        sim[j, :] = -np.inf
+        sim[:, j] = -np.inf
+        size[i] += size[j]
+        clusters[i] = sorted(clusters[i] + clusters.pop(j))
+    return [clusters[k] for k in sorted(clusters)]
+
+
 def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
     """Группы попыток дня. profiles: {имя попытки: {'vest', 'boat'}}.
     Average linkage по похожести попытка-попытка; группы сливаются, пока
@@ -85,18 +116,10 @@ def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
         return []
     if len(names) == 1:
         return [{'members': names, 'representative': names[0], 'cohesion': 1.0}]
-    from scipy.cluster.hierarchy import fcluster, linkage
-    from scipy.spatial.distance import squareform
     S = sim_matrix(profiles, names, w_boat)
-    D = np.clip(1.0 - S, 0.0, None)
-    np.fill_diagonal(D, 0.0)
-    Z = linkage(squareform(D, checks=False), 'average')
-    labels = fcluster(Z, t=1.0 - threshold, criterion='distance')
-    idx = {}
-    for i, lab in enumerate(labels):
-        idx.setdefault(lab, []).append(i)
+    idx = _average_linkage(S, threshold)
     groups = []
-    for members in idx.values():
+    for members in idx:
         sub = S[np.ix_(members, members)]
         if len(members) > 1:
             mean_to_others = (sub.sum(axis=1) - 1.0) / (len(members) - 1)

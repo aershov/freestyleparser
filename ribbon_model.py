@@ -25,6 +25,10 @@ import day_athletes as da
 
 CONFIRMED = 'confirmed'
 MAX_MENU_CANDIDATES = 5
+# выброс группы: средняя похожесть на остальных её попыток ниже порога
+# (обычно своя попытка похожа на своих на 0.75-0.90, чужая - на ~0.5)
+OUTLIER_SIM = 0.6
+OUTLIER_MIN_SIZE = 3       # в группе из 2 не понять, кто из двоих лишний
 
 
 def cand_key(file, start):
@@ -193,6 +197,10 @@ def best_samples(profiles, members, limit, w_boat=ag.W_BOAT):
     S = ag.sim_matrix(profiles, members, w_boat)
     q = (S.sum(axis=1) - 1.0) / (len(members) - 1)
     order = sorted(range(len(members)), key=lambda i: (-q[i], members[i]))
+    if len(members) >= OUTLIER_MIN_SIZE:
+        # выбросы (возможно, другой человек) в образцы не берутся
+        kept = [i for i in order if q[i] >= OUTLIER_SIM]
+        order = kept or order[:1]
     return [(members[i], round(float(q[i]), 4)) for i in order[:limit]]
 
 
@@ -202,15 +210,18 @@ def sample_source(day_tag, key):
 
 
 def confirm(library, day_data, day_tag, members, profiles, athlete_id, created,
-            limit=None):
+            limit=None, exclude=()):
     """Подтверждение имени группы: лучшие образцы - в библиотеку (с
     source разметки), разметки - confirmed в athletes.yaml дня; если
     атлет создан этим подтверждением - запоминается в day_data
-    ['created_athletes'] (для reset). -> число добавленных образцов."""
+    ['created_athletes'] (для reset). exclude - разметки, которые
+    подтверждаются, но в образцы не идут (выбросы относительно уже
+    подтверждённых попыток атлета). -> число добавленных образцов."""
     import athlete_library as al
     added = 0
     # в библиотеку - только профили текущей версии (track/v1)
-    for k, q in best_samples(ag.comparable(profiles), members, limit or al.MAX_SAMPLES):
+    pool = [m for m in members if m not in set(exclude)]
+    for k, q in best_samples(ag.comparable(profiles), pool, limit or al.MAX_SAMPLES):
         p = profiles[k]
         if library.add_sample(athlete_id, p['vest'], p['boat'], quality=q,
                               source=sample_source(day_tag, k)):
@@ -359,3 +370,47 @@ def assign_colors(cards):
 def member_index(cards):
     """{ключ разметки: карточка} - для метки на плитке разметки."""
     return {m: c for c in cards for m in c['members']}
+
+
+def outliers(profiles, members, others, threshold=OUTLIER_SIM, w_boat=ag.W_BOAT):
+    """Попытки группы members, не похожие на остальных её попыток
+    (средняя похожесть < threshold), - возможно, другой человек.
+    others - {метка: [ключи]} других групп/атлетов: с какой из них выброс
+    схож больше, чем со своими. -> {ключ: (своя похожесть, метка | None,
+    похожесть на неё | None)}."""
+    profiles = ag.comparable(profiles)
+    members = [m for m in members if m in profiles]
+    if len(members) < OUTLIER_MIN_SIZE:
+        return {}
+    other = {lab: [k for k in ks if k in profiles and k not in members]
+             for lab, ks in (others or {}).items()}
+    other = {lab: ks for lab, ks in other.items() if ks}
+    keys = members + [k for ks in other.values() for k in ks]
+    idx = {k: i for i, k in enumerate(keys)}
+    S = ag.sim_matrix(profiles, keys, w_boat)
+    mi = [idx[m] for m in members]
+    out = {}
+    for m in members:
+        i = idx[m]
+        own = float((S[i, mi].sum() - 1.0) / (len(mi) - 1))
+        if own >= threshold:
+            continue
+        best = None
+        for lab, ks in other.items():
+            s = float(S[i, [idx[k] for k in ks]].mean())
+            if s > own and (best is None or s > best[1]):
+                best = (lab, round(s, 4))
+        out[m] = (round(own, 4), best[0] if best else None, best[1] if best else None)
+    return out
+
+
+def card_outliers(cards, profiles, w_boat=ag.W_BOAT):
+    """Выбросы подтверждённых карточек: card['outliers'] = {ключ: (своя
+    похожесть, id карточки, на которую похож больше | None, похожесть)}."""
+    for c in cards:
+        c['outliers'] = {}
+        if c['level'] != CONFIRMED or len(c['members']) < OUTLIER_MIN_SIZE:
+            continue
+        others = {d['id']: d['members'] for d in cards if d is not c}
+        c['outliers'] = outliers(profiles, c['members'], others, w_boat=w_boat)
+    return cards

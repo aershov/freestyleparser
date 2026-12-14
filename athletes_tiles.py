@@ -165,10 +165,14 @@ class AthletesTilesMixin:
                 '#888888', ('Arial', 10, 'italic')
         else:
             text, fg, font = "+", '#888888', ('Arial', 10)
+        warn = self.clip_warning(attempt) if label == tm.LABEL_CONFIRMED else None
+        if warn:
+            text = f"⚠ {text}"
         lbl = tk.Label(frame, text=text, fg=fg, font=font, cursor='hand2')
         lbl.pack(fill=tk.X)
         lbl.bind('<Button-1>', lambda e, a=attempt: self._tile_menu(e, a))
-        self._attach_tooltip(lbl, self._tile_tooltip(attempt, label, store))
+        tip = self._tile_tooltip(attempt, label, store)
+        self._attach_tooltip(lbl, f"⚠ {warn}\n\n{tip}" if warn else tip)
         return lbl
 
     def _tile_tooltip(self, attempt, label, store):
@@ -260,6 +264,12 @@ class AthletesTilesMixin:
             lib = self._ribbon_library()
             store = self._load_profile_store()
             tag = self._ribbon_day_tag()
+            checked = self._mix_check(targets, key, name, store, 'clips')
+            if checked is None:
+                return
+            targets, exclude = checked
+            if not targets:
+                return
             with self._day_lock():
                 day = da.load_day(self.output_folder)
                 # прежние подтверждения этих попыток и их образцы - снимаются
@@ -267,7 +277,8 @@ class AthletesTilesMixin:
                                if (day['attempts'].get(t) or {}).get('status') == tm.CONFIRMED],
                          lib, tag)
                 aid, created = rm.resolve_athlete(lib, key, name)
-                added = rm.confirm(lib, day, tag, targets, store, aid, created)
+                added = rm.confirm(lib, day, tag, targets, store, aid, created,
+                                   exclude=exclude)
                 da.save_day(self.output_folder, day)
             self.log(i18n.tr("Атлет {name}: попыток {n}, образцов в библиотеку: {k}",
                              name=lib.name(aid), n=len(targets), k=added))

@@ -496,13 +496,14 @@ class ScanMarksMixin:
                 mark = self.ribbon_mark(ckey) if hasattr(self, 'ribbon_mark') else None
                 if mark is not None:
                     text, _fg, font, color = mark
-                    mlabel = tk.Label(frame, text=f"■ {text}", fg=color, font=font,
-                                      cursor='hand2')
+                    warn = self.ribbon_warning(ckey)
+                    mlabel = tk.Label(frame, text=f"■ {text}" + (" ⚠" if warn else ""),
+                                      fg=color, font=font, cursor='hand2')
                     mlabel.pack()
                     mlabel.bind('<Button-1>', lambda e, k=ckey: self._single_menu(e, k, 'cands'))
-                    self._attach_tooltip(mlabel, i18n.tr(
-                        "Атлет разметки (цвет - группа в ленте «Атлеты дня»).\n"
-                        "Клик - подтвердить или сменить для этой разметки."))
+                    tip = i18n.tr("Атлет разметки (цвет - группа в ленте «Атлеты дня»).\n"
+                                  "Клик - подтвердить или сменить для этой разметки.")
+                    self._attach_tooltip(mlabel, f"⚠ {warn}\n\n{tip}" if warn else tip)
 
                 ccol += 1
                 if ccol >= max_cols:

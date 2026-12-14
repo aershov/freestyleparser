@@ -449,5 +449,15 @@
   "▾ Остальные ({n})": "▾ Others ({n})",
   "+ атлет": "+ athlete",
   "Атлет попытки: клик - подтвердить или сменить": "Athlete of this attempt: click to confirm or change",
-  "Атлет разметки (цвет - группа в ленте «Атлеты дня»).\nКлик - подтвердить или сменить для этой разметки.": "Athlete of this markup (color = group in the “Athletes of the day” ribbon).\nClick to confirm or change for this markup."
+  "Атлет разметки (цвет - группа в ленте «Атлеты дня»).\nКлик - подтвердить или сменить для этой разметки.": "Athlete of this markup (color = group in the “Athletes of the day” ribbon).\nClick to confirm or change for this markup.",
+  "Не похожа на остальные попытки атлета ({pct:.0f}%)": "Doesn't look like the athlete's other attempts ({pct:.0f}%)",
+  "Отделить": "Separate",
+  "Подтвердить без них": "Confirm without them",
+  "Подтвердить всё равно": "Confirm anyway",
+  "Похоже, среди попыток «{name}» есть другой человек: эти попытки не похожи на остальные.": "Looks like another person is among the attempts of “{name}”: these attempts don't look like the rest.",
+  "Похоже, тут двое": "Looks like two people",
+  "Эти попытки не похожи на остальные попытки атлета - возможно, другой человек.\nКлик - посмотреть и отделить.": "These attempts don't look like the athlete's other attempts - possibly another person.\nClick to review and separate.",
+  "похожа на «{name}» на {pct:.0f}%": "looks like “{name}” at {pct:.0f}%",
+  "…и ещё {n}": "…and {n} more",
+  "⚠ похоже, тут двое: {n}": "⚠ looks like two people: {n}"
 }

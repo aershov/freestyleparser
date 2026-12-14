@@ -20,6 +20,19 @@ import yaml
 import i18n
 
 
+def _versions_array(store, names):
+    """Версии профилей ('track/v1' и т.п.) для npz; '' - старый профиль."""
+    return np.array([str(store[n].get('version') or '') for n in names])
+
+
+def _read_versions(d, n):
+    """profile_version из npz; в файлах до track/v1 его нет - все ''.
+    Профиль без версии считается старым (его стоит пересчитать по треку)."""
+    if 'profile_version' not in getattr(d, 'files', ()):
+        return [''] * n
+    return [str(v) for v in d['profile_version']]
+
+
 class AthleteZoneProfiler:
     """Накопитель атрибутики атлета по сэмплам открытой зоны кейфрейм-скана:
     vest/helmet (HSV-гистограммы), reid (OSNet), boat (hue-бины), thumb_t
@@ -142,7 +155,10 @@ class AthleteAttribution:
     REGISTRY_SAMPLES_MAX = 20  # сэмплов профилей на атлета
     ATTEMPT_SIM_THRESHOLD = 0.88   # минимальная похожесть для автоатрибуции
     ATTEMPT_SIM_MARGIN = 0.03      # отрыв от второго кандидата
-    W_REID, W_BOAT = 0.7, 0.3      # вклад OSNet и лодки в похожесть
+    # вклад OSNet и лодки в похожесть: с профилем по треку главного атлета
+    # лодка почти не помогает, при 0.3 приносит большую часть ошибок
+    # (замер 2026-08-22: 0.15 - 83% верно / 1.8% ошибок)
+    W_REID, W_BOAT = 0.85, 0.15
 
     def __init__(self, app):
         self._app = app  # доступ к output_folder/_app_folder/log (live-пути)
@@ -167,8 +183,13 @@ class AthleteAttribution:
         # с 260 попытками это было ~0.3с на каждую перерисовку сетки)
         with np.load(store_file, allow_pickle=True) as d:
             names, vest, boat = d['names'], d['vest'], d['boat']
-        return {str(n): {'vest': vest[i], 'boat': boat[i]}
-                for i, n in enumerate(names)}
+            versions = _read_versions(d, len(names))
+        store = {}
+        for i, n in enumerate(names):
+            store[str(n)] = {'vest': vest[i], 'boat': boat[i]}
+            if versions[i]:
+                store[str(n)]['version'] = versions[i]
+        return store
 
     def save_profile_store(self, store):
         store_file = os.path.join(self._app.output_folder, 'attempt_profiles.npz')
@@ -176,7 +197,8 @@ class AthleteAttribution:
         np.savez(store_file,
                  names=np.array(names),
                  vest=np.array([store[n]['vest'] for n in names]),
-                 boat=np.array([store[n]['boat'] for n in names]))
+                 boat=np.array([store[n]['boat'] for n in names]),
+                 profile_version=_versions_array(store, names))
 
     # === Глобальный реестр атлетов (~/.FreestyleParser, живёт между папками) ===
 
@@ -278,10 +300,14 @@ class AthleteAttribution:
         sf = self.segment_store_file()
         if os.path.exists(sf):
             try:
-                d = np.load(sf, allow_pickle=True)
-                self.segment_profiles = {
-                    str(n): {'vest': d['vest'][i], 'boat': d['boat'][i]}
-                    for i, n in enumerate(d['names'])}
+                with np.load(sf, allow_pickle=True) as d:
+                    versions = _read_versions(d, len(d['names']))
+                    self.segment_profiles = {}
+                    for i, n in enumerate(d['names']):
+                        p = {'vest': d['vest'][i], 'boat': d['boat'][i]}
+                        if versions[i]:
+                            p['version'] = versions[i]
+                        self.segment_profiles[str(n)] = p
             except Exception as e:
                 self._app.log(f"Ошибка загрузки профилей сегментов: {e}", logging.WARNING)
 
@@ -302,7 +328,8 @@ class AthleteAttribution:
                          vest=np.array([self.segment_profiles[n]['vest']
                                         for n in names]),
                          boat=np.array([self.segment_profiles[n]['boat']
-                                        for n in names]))
+                                        for n in names]),
+                         profile_version=_versions_array(self.segment_profiles, names))
             elif os.path.exists(self.segment_store_file()):
                 os.remove(self.segment_store_file())
         except Exception as e:

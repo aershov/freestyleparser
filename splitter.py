@@ -674,6 +674,7 @@ class _Detector:
 
         results = self.model(small_frame, verbose=False)
         self.last_results = results  # для профайлера атлетов (без 2го инференса)
+        self.last_frame = small_frame_original  # кадр в координатах results
         return small_frame, small_frame_original, results
 
     def _spot_filter(self, results, frame_w, frame_h):
@@ -1438,7 +1439,10 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
 
 # Атрибутика атлетов вынесена в athlete_attribution.py (алиас для
 # совместимости: process_video_athletes и старый код ссылаются на имя)
-from athlete_attribution import AthleteZoneProfiler as _AthleteZoneProfiler
+from athlete_attribution import AthleteZoneProfiler as _AthleteZoneProfiler  # noqa: E402,F401
+# профиль попытки - по треку главного атлета (track_profile.py)
+import track_profile as _track_profile  # noqa: E402
+from track_profile import TrackZoneProfiler as _TrackZoneProfiler  # noqa: E402
 
 
 def process_video_athletes(video_path, roi, should_continue=None,
@@ -1495,15 +1499,10 @@ def process_video_athletes(video_path, roi, should_continue=None,
         # pause_samples считается по грубой оценке 1/scan_interval и зоны
         # закрываются дольше, чем в остальных режимах (слипание попыток)
         detector = None
-        # ROI в координатах сэмпла (600px) - для thumb и profiler.
         # Детектору ROI передаётся как есть (полигон или прям) - идентично
-        # process_video; bbox нужен только профайлеру атрибутики
-        if roi and not (len(roi) == 4 and all(isinstance(v, (int, float)) for v in roi)):
-            xs = [p[0] for p in roi]
-            ys = [p[1] for p in roi]
-            roi_bbox = (min(xs), min(ys), max(xs), max(ys))
-        else:
-            roi_bbox = roi
+        # process_video. Профайлеру - ROI в координатах кадра детектора:
+        # прямоугольник детектор уже обрезал, полигон - в тех же процентах
+        prof_roi = None if _track_profile.roi_is_rect(roi) else roi
         results_out = []
         cur_prof = [None]
         model_names = model.names
@@ -1568,11 +1567,14 @@ def process_video_athletes(video_path, roi, should_continue=None,
                 if athlete_attribution and detector.in_attempt \
                         and detector.start_time is not None:
                     if cur_prof[0] is None or cur_prof[0].start != detector.start_time:
-                        cur_prof[0] = _AthleteZoneProfiler(
-                            detector.start_time, roi_bbox,
-                            reid_embed_rate=reid_embed_rate, embedder=embedder)
-                    cur_prof[0]._model_names = model_names
-                    cur_prof[0].on_sample(real_sec, frame,
+                        # профиль - по треку главного атлета зоны (ждущий в
+                        # улове и следующий атлет в профиль не смешиваются)
+                        cur_prof[0] = _TrackZoneProfiler(
+                            detector.start_time, prof_roi,
+                            reid_embed_rate=reid_embed_rate, embedder=embedder,
+                            model_names=model_names, rate=stream.rate)
+                    cur_prof[0].on_sample(real_sec,
+                                          getattr(detector, 'last_frame', None),
                                           getattr(detector, 'last_results', None))
                 if det_res is False:
                     return results_out

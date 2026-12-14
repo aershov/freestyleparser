@@ -253,6 +253,8 @@ class ScanMarksMixin:
                         prof = self._segment_profiles.get(it.get('key'))
                         if prof is not None:
                             store[name] = {'vest': prof['vest'], 'boat': prof['boat']}
+                            if prof.get('version'):
+                                store[name]['version'] = prof['version']
                         athlete = it.get('athlete')
                         if it.get('confirmed') and athlete:
                             lst = self.athlete_mapping.setdefault(athlete, [])

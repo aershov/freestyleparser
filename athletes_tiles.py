@@ -114,6 +114,21 @@ class AthletesTilesMixin:
             chip(f"{self._athlete_name(aid)} ({n})", (tm.F_ATHLETE, aid))
         btn = tk.Button(bar, text=i18n.tr("Атлеты…"), command=self.open_athletes_window)
         btn.pack(side=tk.RIGHT, padx=2)
+        groups = tk.Button(bar, text=i18n.tr("Группы дня"),
+                           command=lambda: self.open_clips_view('all'))
+        groups.pack(side=tk.RIGHT, padx=2)
+        self._attach_tooltip(groups, i18n.tr(
+            "Нарезанные попытки, сгруппированные по похожести атлета:\n"
+            "назвать группу целиком одним кликом."))
+        try:
+            new = len(rm.new_people_cards(self._clip_cards(day)))
+        except Exception:
+            new = 0
+        if new:
+            link = tk.Label(bar, text=i18n.tr("Новых людей: {n} групп — назовите их", n=new),
+                            fg='#e65100', cursor='hand2', font=('Arial', 10, 'underline'))
+            link.pack(side=tk.RIGHT, padx=6)
+            link.bind('<Button-1>', lambda e: self.open_clips_view('new'))
         det = tk.Button(bar, text=i18n.tr("Определить атлетов"),
                         command=self.start_detect_athletes)
         det.pack(side=tk.RIGHT, padx=2)

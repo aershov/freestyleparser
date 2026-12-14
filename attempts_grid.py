@@ -200,6 +200,12 @@ class AttemptsGridMixin:
         else:
             self._render_athletes_filter_bar([], None)
 
+        # вид «Группы дня» (клипы, сгруппированные по атлету) вместо сетки
+        if getattr(self, '_clips_view', None) and self._tiles_day is not None:
+            self._render_clips_view(self._attempts_cols_current)
+            return
+        self._clips_view = None
+
         # Получаем отфильтрованные попытки
         filtered_files = self.get_filtered_attempts()
         attempts = [os.path.basename(f) for f in filtered_files]

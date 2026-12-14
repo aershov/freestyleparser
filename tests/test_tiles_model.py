@@ -262,3 +262,43 @@ def test_old_profiles_not_compared():
 def test_profile_version_matches_track_profile():
     import track_profile
     assert ag.PROFILE_VERSION == track_profile.PROFILE_VERSION
+
+
+def test_clip_cards_source_and_naming(tmp_path):
+    """Лента для клипов: группы клипов дня; сплошное имя группе без
+    подтверждённых - только если правило по группам уже подписало её
+    auto; новые люди - группы без кандидата; после именования группы
+    пересчёт даёт авто привязанной группе."""
+    import ribbon_model as rm
+    bases = {'A': _base(1), 'B': _base(2), 'C': _base(3)}
+    lib = AthleteLibrary(str(tmp_path))
+    a = lib.create('A')
+    for k in range(3):
+        p = _prof(bases['A'], 100 + k, 2)
+        lib.add_sample(a, p['vest'], p['boat'])
+    profiles = {}
+    for i, (who, boat) in enumerate([('A', 2)] * 3 + [('C', 15)] * 3):
+        profiles[f'{i + 1:04d}.mp4'] = _prof(bases[who], i, boat)
+    clips = sorted(profiles)
+    names = {a: 'A'}
+    day = {'attempts': {}}
+    tm.apply_suggestions(day, profiles, lib.matching_banks(), clips, lib.canonical)
+    cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names)
+    by_members = {tuple(sorted(c['members'])): c for c in cards}
+    a_card = by_members[('0001.mp4', '0002.mp4', '0003.mp4')]
+    assert a_card['level'] == 'hint'          # без подтверждённых - не авто
+    new = rm.new_people_cards(cards)
+    assert [sorted(c['members']) for c in new] == [['0004.mp4', '0005.mp4', '0006.mp4']]
+
+    # назвать новую группу (как в ленте): confirm + пересчёт по группам
+    c_id, created = rm.resolve_athlete(lib, None, 'C')
+    rm.confirm(lib, day, 'day', new[0]['members'][:1], profiles, c_id, created)
+    tm.apply_suggestions(day, profiles, lib.matching_banks(), clips, lib.canonical)
+    for n in new[0]['members'][1:]:
+        assert day['attempts'][n] == {'athlete': c_id, 'status': tm.SUGGESTED,
+                                      'sim': day['attempts'][n]['sim'], 'level': 'auto'}
+    names[c_id] = 'C'
+    cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names)
+    assert rm.new_people_cards(cards) == []
+    auto = [c for c in cards if c['level'] == 'auto']
+    assert auto and all(c['athlete'] == c_id for c in auto)

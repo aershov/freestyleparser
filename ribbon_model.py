@@ -266,3 +266,29 @@ def transfer_cut(day_data, key, clip_name):
         return False
     day_data['attempts'][clip_name] = a
     return True
+
+
+# === Лента для нарезанных клипов дня ===
+
+def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOAT):
+    """Карточки ленты для нарезанных клипов (attempt_profiles.npz; ключи -
+    имена клипов). Как build_cards, но имя группе без подтверждённых
+    ставится сплошным (auto), только если правило по группам дня
+    (tiles_model.apply_suggestions) уже подписало так все её клипы;
+    иначе - не выше подсказки «Имя?». Состава (отметок) у клипов нет."""
+    cards = build_cards(clips, profiles, day_attempts, banks, names,
+                        selected=None, w_boat=w_boat)
+    for c in cards:
+        if c['level'] != ag.LEVEL_AUTO:
+            continue
+        labels = [(day_attempts or {}).get(m) or {} for m in c['members']]
+        if not all(a.get('athlete') == c['athlete'] and a.get('level') == ag.LEVEL_AUTO
+                   for a in labels):
+            c['level'] = ag.LEVEL_HINT
+    return cards
+
+
+def new_people_cards(cards):
+    """Группы без подтверждённых попыток и без кандидата в библиотеке -
+    новые люди, которых нужно назвать."""
+    return [c for c in cards if c['level'] == ag.LEVEL_NONE]

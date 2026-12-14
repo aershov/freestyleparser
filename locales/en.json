@@ -429,5 +429,16 @@
   "Хранится только на этом компьютере": "Stored only on this computer",
   "Это один человек: «{other}» станет «{keep}».\nОбразцы и подписи во всех днях перейдут к «{keep}».": "This is one person: \"{other}\" will become \"{keep}\".\nSamples and labels in all days will move to \"{keep}\".",
   "Это я": "This is me",
-  "Новых людей: {n} групп без подтверждённых попыток и без похожих в библиотеке - назовите их (меню на плитке)": "New people: {n} groups with no confirmed attempts and no lookalikes in the library - name them (tile menu)"
+  "Новых людей: {n} групп без подтверждённых попыток и без похожих в библиотеке - назовите их (меню на плитке)": "New people: {n} groups with no confirmed attempts and no lookalikes in the library - name them (tile menu)",
+  "Все группы": "All groups",
+  "Все группы названы или узнаны": "All groups are named or recognized",
+  "Групп нет: сначала «Определить атлетов»": "No groups yet: run “Detect athletes” first",
+  "Группы дня": "Day groups",
+  "Группы дня: {n}": "Day groups: {n}",
+  "Нарезанные попытки дня, сгруппированные по похожести атлета.\nКлик по подписи - назвать группу; двойной клик по превью - видео.\nПосле имени остальные попытки подписываются заново.": "Cut attempts of the day grouped by athlete similarity.\nClick the label to name a group; double-click the preview to play.\nAfter naming, the other attempts are relabeled.",
+  "Нарезанные попытки, сгруппированные по похожести атлета:\nназвать группу целиком одним кликом.": "Cut attempts grouped by athlete similarity:\nname a whole group with one click.",
+  "Новые люди: {n} групп — клик по подписи, чтобы назвать": "New people: {n} groups — click a label to name",
+  "Новых людей: {n} групп — назовите их": "New people: {n} groups — name them",
+  "Только новые": "New only",
+  "← К попыткам": "← Back to attempts"
 }

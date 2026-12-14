@@ -17,20 +17,22 @@ CROP_MARGIN = 0.6        # запас вокруг рамки человека (
 CROP_MIN_FRAC = 0.15     # кроп не уже этой доли кадра (иначе одно размытое пятно)
 CROP_MAX_W = 640         # кроп записывается не шире (px)
 DET_CONF = 0.35
+FALLBACK_CLASSES = ('boat', 'surfboard')   # нет человека - кроп по лодке
+FALLBACK_CONF = 0.25
 
 
 def crop_path(folder, thumb_path):
     return os.path.join(folder, CROP_DIR, os.path.basename(thumb_path))
 
 
-def pick_box(boxes, poly=None):
+def pick_box(boxes, poly=None, min_conf=None):
     """boxes: [(x1, y1, x2, y2, conf)] нормированные (0..1). poly - ROI в
     процентах [(x, y)] или None. Человек внутри ROI, ближе к центру ROI,
     крупнее и увереннее. -> (x1, y1, x2, y2) или None."""
     from track_profile import roi_center_dist
     best = None
     for x1, y1, x2, y2, conf in boxes:
-        if conf < DET_CONF:
+        if conf < (DET_CONF if min_conf is None else min_conf):
             continue
         inside, d = roi_center_dist((x1, y1, x2, y2), poly)
         if not inside:
@@ -40,6 +42,15 @@ def pick_box(boxes, poly=None):
         if best is None or score > best[0]:
             best = (score, (x1, y1, x2, y2))
     return best[1] if best else None
+
+
+def pick_with_fallback(persons, boats, poly=None):
+    """Человек (pick_box); если человека в ROI не нашлось (каякер в
+    пене/под водой - YOLO видит только лодку) - лодка с тем же выбором."""
+    box = pick_box(persons, poly)
+    if box is None:
+        box = pick_box(boats, poly, min_conf=FALLBACK_CONF)
+    return box
 
 
 def crop_rect(box, width, height, margin=CROP_MARGIN, aspect=CROP_ASPECT,
@@ -82,12 +93,17 @@ def make_crop(thumb_path, out_path, model, roi=None):
     res = model(small, verbose=False)[0]
     sh, sw = small.shape[:2]
     boxes = []
+    boats = []
+    names = getattr(model, 'names', None) or {}
     for b in res.boxes:
-        if int(b.cls[0]) != 0:
-            continue
+        cls = int(b.cls[0])
         x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].cpu().numpy()]
-        boxes.append((x1 / sw, y1 / sh, x2 / sw, y2 / sh, float(b.conf[0])))
-    box = pick_box(boxes, roi_polygon(roi))
+        item = (x1 / sw, y1 / sh, x2 / sw, y2 / sh, float(b.conf[0]))
+        if cls == 0:
+            boxes.append(item)
+        elif names.get(cls) in FALLBACK_CLASSES:
+            boats.append(item)
+    box = pick_with_fallback(boxes, boats, roi_polygon(roi))
     if box is None:
         return False
     x1, y1, x2, y2 = crop_rect(box, W, H)

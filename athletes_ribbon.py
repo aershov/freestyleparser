@@ -162,7 +162,11 @@ class AthletesRibbonMixin:
             self._attach_tooltip(more, i18n.tr(
                 "Одиночные разметки без уверенного имени: короткие или\n"
                 "нечёткие попытки, которые не сложились в группу."))
-        self._ensure_crops([self._card_thumb(c)[1] for c in shown])
+        # кропы: сначала представители карточек, затем кадры для наведения
+        thumbs = [self._card_thumb(c)[1] for c in shown]
+        thumbs += [self._member_thumb(c, m)[1] for c in shown
+                   for m in [m for m in c['members'] if m != c['representative']][:4]]
+        self._ensure_crops(thumbs)
 
     def _ribbon_toggle_rest(self):
         self._ribbon_rest_open = not getattr(self, '_ribbon_rest_open', False)
@@ -492,6 +496,8 @@ class AthletesRibbonMixin:
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
+        if card.get('after'):
+            card['after']()
 
     def _ribbon_reset(self, card):
         """Снимает подтверждение с разметок карточки и убирает из
@@ -513,6 +519,8 @@ class AthletesRibbonMixin:
         except Exception as e:
             self.log(i18n.tr("Ошибка ленты атлетов: {err}", err=e), logging.ERROR)
         self.need_update_attempts = True
+        if card.get('after'):
+            card['after']()
 
     # === Нарезка ===
 
@@ -624,3 +632,65 @@ class AthletesRibbonMixin:
         box = tk.Frame(frame)
         box.grid(row=1, column=0, columnspan=max_cols, sticky='w', padx=5)
         self._render_ribbon_grid(box, main, rest, max_cols)
+
+    # === Одна попытка: метка разметки и плеер ===
+
+    def _single_card(self, key, src):
+        """Карточка из одной попытки (разметка 'cands' или клип 'clips')
+        для того же меню имён, что у карточек ленты."""
+        import tiles_model as tm
+        lib = self._ribbon_library()
+        day = self._load_day_athletes()
+        cur = tm.entry(day['attempts'], key, lib.canonical) or {}
+        if cur.get('status') == rm.CONFIRMED:
+            level = rm.CONFIRMED
+        elif cur.get('athlete'):
+            level = cur.get('level') or 'auto'
+        else:
+            level = 'none'
+        profiles = self._load_profile_store() if src == 'clips' \
+            else self.attribution.load_candidate_profiles()
+        banks = lib.matching_banks()
+        cands = [(k, self._athlete_name(k, banks), s)
+                 for k, s in tm.attempt_candidates(profiles.get(key), banks)]
+        aid = cur.get('athlete')
+        return {'id': f'one:{key}', 'members': [key], 'representative': key,
+                'athlete': aid, 'level': level,
+                'name': self._athlete_name(aid) if aid else None, 'number': None,
+                'score': cur.get('sim'), 'candidates': cands, 'similar_to': None,
+                'maybe': None, 'src': src}
+
+    def _single_menu(self, event, key, src, after=None):
+        card = self._single_card(key, src)
+        card['after'] = after
+        self._ribbon_menu(event, card)
+
+    def player_athlete_control(self, parent, key, src, on_open=None):
+        """Ярлык атлета попытки в плеере (клик - меню имён). -> (frame,
+        refresh) или (None, None), если атлеты выключены."""
+        if not self._athletes_on() or not key:
+            return None, None
+        frame = tk.Frame(parent)
+        label = tk.Label(frame, cursor='hand2')
+        label.pack(side=tk.LEFT)
+
+        def refresh():
+            try:
+                card = self._single_card(key, src)
+            except Exception:
+                return
+            if card['level'] == 'none':
+                text, fg, font = i18n.tr("+ атлет"), '#1565c0', ('Arial', 10)
+            else:
+                text, fg, font = self._ribbon_label_style(card)
+            if label.winfo_exists():
+                label.config(text=f"👤 {text}", fg=fg, font=font)
+
+        def click(e):
+            if on_open:
+                on_open()
+            self._single_menu(e, key, src, after=refresh)
+        label.bind('<Button-1>', click)
+        self._attach_tooltip(label, i18n.tr("Атлет попытки: клик - подтвердить или сменить"))
+        refresh()
+        return frame, refresh

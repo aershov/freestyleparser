@@ -69,3 +69,12 @@ def test_crop_rect_inside_frame_with_aspect(box):
     bx1, by1, bx2, by2 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
     if bx2 - bx1 < x2 - x1 and by2 - by1 < y2 - y1:
         assert x1 <= bx1 + 1 and bx2 <= x2 + 1 and y1 <= by1 + 1 and by2 <= y2 + 1
+
+
+def test_crop_falls_back_to_boat():
+    roi = [(25, 25), (75, 25), (75, 75), (25, 75)]
+    persons = [(0.0, 0.26, 0.03, 0.34, 0.46)]                # только на берегу
+    boats = [(0.38, 0.19, 0.59, 0.4, 0.36), (0.9, 0.9, 1.0, 1.0, 0.5)]
+    assert ac.pick_with_fallback(persons, boats, roi) == (0.38, 0.19, 0.59, 0.4)
+    inside = [(0.45, 0.4, 0.55, 0.6, 0.8)]
+    assert ac.pick_with_fallback(inside, boats, roi) == (0.45, 0.4, 0.55, 0.6)

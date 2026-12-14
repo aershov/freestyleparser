@@ -492,11 +492,17 @@ class ScanMarksMixin:
                 self.candidate_vars[self._candidate_key(cand)] = var
 
                 # связка с карточкой ленты «Атлеты дня»: цвет группы + имя
-                mark = self.ribbon_mark(rm.cand_key(cand['file'], cand['start'])) \
-                    if hasattr(self, 'ribbon_mark') else None
+                ckey = rm.cand_key(cand['file'], cand['start'])
+                mark = self.ribbon_mark(ckey) if hasattr(self, 'ribbon_mark') else None
                 if mark is not None:
                     text, _fg, font, color = mark
-                    tk.Label(frame, text=f"■ {text}", fg=color, font=font).pack()
+                    mlabel = tk.Label(frame, text=f"■ {text}", fg=color, font=font,
+                                      cursor='hand2')
+                    mlabel.pack()
+                    mlabel.bind('<Button-1>', lambda e, k=ckey: self._single_menu(e, k, 'cands'))
+                    self._attach_tooltip(mlabel, i18n.tr(
+                        "Атлет разметки (цвет - группа в ленте «Атлеты дня»).\n"
+                        "Клик - подтвердить или сменить для этой разметки."))
 
                 ccol += 1
                 if ccol >= max_cols:

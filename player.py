@@ -175,8 +175,8 @@ class VideoPreviewPopup:
                                            command=lambda: self._rate('down'))
             self.rate_down_btn.pack(side=tk.LEFT, padx=1)
             self._refresh_rating_btns()
+        self._rebuild_selector()
         if self.attempt is not None and not self.from_original:
-            self._rebuild_selector()
             # двухфазное удаление: 1-й клик - краснеет, 2-й - удаляет и закрывает
             self._del_armed = False
             # tk.Label, а не tk.Button: на macOS aqua Button игнорирует bg -
@@ -343,6 +343,7 @@ class VideoPreviewPopup:
                          self.app._candidate_title(cand),
                          clip_bytes=self.app._estimate_output_bytes(src, interval[1] - interval[0]))
         self._refresh_keep_btns()
+        self._rebuild_selector()
 
     def _build_keep_btns(self, ctrl):
         """[💾 Сохранять][✕ Не сохранять] в плеере из оригинала: дублируют
@@ -436,21 +437,25 @@ class VideoPreviewPopup:
         self._update_status()
 
     def _rebuild_selector(self):
-        """Пересборка общего селектора атлета при смене попытки"""
-        if self.attempt is None:
-            return
+        """Ярлык атлета попытки (клип или разметка) с меню имён -
+        пересобирается при смене попытки в том же окне."""
         if getattr(self, '_sel_frame', None) and self._sel_frame.winfo_exists():
             self._sel_frame.destroy()
-        self._sel_frame, self._sel_refresh = self.app._athlete_selector(
-            self._ctrl, self.athlete_key, self._assign,
-            on_open=self._pause,
-            on_confirm=self._confirm_and_refresh)
-        self._sel_frame.pack(side=tk.LEFT, padx=(8, 4))
-
-    def _confirm_and_refresh(self, key, athlete):
-        """Подтверждение авто-привязки из плеера + обновление селектора"""
-        self.app.confirm_assignment(key, athlete)
-        self._sel_refresh()
+        self._sel_frame = None
+        if self._cand is not None:
+            import ribbon_model as rm
+            key, src = rm.cand_key(self._cand.get('file', ''), self._cand.get('start', 0)), 'cands'
+        elif self.attempt is not None and not self.from_original:
+            key, src = self.athlete_key, 'clips'
+        else:
+            return
+        control = getattr(self.app, 'player_athlete_control', None)
+        if control is None:
+            return
+        frame, _refresh = control(self._ctrl, key, src, on_open=self._pause)
+        if frame is not None:
+            self._sel_frame = frame
+            frame.pack(side=tk.LEFT, padx=(8, 4))
 
     def _rate(self, kind):
         """Рейтинг 👍/👎 из плеера + синхронизация кнопок плеера"""
@@ -496,14 +501,6 @@ class VideoPreviewPopup:
             self._del_armed = False
             self.del_btn.config(text=i18n.tr('🗑 Удалить'), bg=self._del_default_bg,
                                 fg='black')
-    def _assign(self, choice):
-        """Привязка из плеера (общий селектор) + продолжение просмотра"""
-        self.app._on_selector_assign(self.athlete_key, choice)
-        self._sel_refresh()
-        self.app.update_attempt_thumbnails()
-        self.playing = True
-        self._tick()
-
     def _seek_readable(self, start_ms):
         """Seek + проверка, что первый кадр реально декодируется. У конца
         AVCHD (длинные GOP) позиция по timestamp может не декодироваться -

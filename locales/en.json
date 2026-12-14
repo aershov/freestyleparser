@@ -446,5 +446,8 @@
   "Снять все": "Clear all",
   "≈ {name} · {pct:.0f}%": "≈ {name} · {pct:.0f}%",
   "▴ Свернуть остальные ({n})": "▴ Collapse others ({n})",
-  "▾ Остальные ({n})": "▾ Others ({n})"
+  "▾ Остальные ({n})": "▾ Others ({n})",
+  "+ атлет": "+ athlete",
+  "Атлет попытки: клик - подтвердить или сменить": "Athlete of this attempt: click to confirm or change",
+  "Атлет разметки (цвет - группа в ленте «Атлеты дня»).\nКлик - подтвердить или сменить для этой разметки.": "Athlete of this markup (color = group in the “Athletes of the day” ribbon).\nClick to confirm or change for this markup."
 }

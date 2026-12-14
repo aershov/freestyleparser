@@ -428,5 +428,6 @@
   "Убрать подписи «{name}» в текущем дне сразу?": "Remove \"{name}\" labels in the current day right away?",
   "Хранится только на этом компьютере": "Stored only on this computer",
   "Это один человек: «{other}» станет «{keep}».\nОбразцы и подписи во всех днях перейдут к «{keep}».": "This is one person: \"{other}\" will become \"{keep}\".\nSamples and labels in all days will move to \"{keep}\".",
-  "Это я": "This is me"
+  "Это я": "This is me",
+  "Новых людей: {n} групп без подтверждённых попыток и без похожих в библиотеке - назовите их (меню на плитке)": "New people: {n} groups with no confirmed attempts and no lookalikes in the library - name them (tile menu)"
 }

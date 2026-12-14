@@ -84,36 +84,47 @@ def _banks(bases, boats, names):
     return out
 
 
-def test_apply_suggestions_levels():
+def test_apply_suggestions_groups():
+    """Авто - только в группе, привязанной подтверждённой попыткой; группа
+    без подтверждённых - подсказка «Имя?»; незнакомые - без подсказки и
+    считаются новыми группами."""
     bases = {'A': _base(1), 'B': _base(2), 'C': _base(3)}
-    boats = {'A': 2, 'B': 9, 'C': 15}
-    profiles = {'0001.mp4': _prof(bases['A'], 1, 2), '0002.mp4': _prof(bases['A'], 2, 2),
-                '0003.mp4': _prof(bases['C'], 3, 15), '0004.mp4': _prof(bases['B'], 4, 9)}
-    banks = _banks(bases, boats, ['A', 'B'])
+    banks = _banks(bases, {'A': 2, 'B': 9}, ['A', 'B'])
     banks['bank:x'] = {'name': 'Чужой', 'vest': [bases['C']], 'boat': [np.eye(18)[15]]}
+    profiles = {'0001.mp4': _prof(bases['A'], 1, 2), '0002.mp4': _prof(bases['A'], 2, 2),
+                '0003.mp4': _prof(bases['A'], 3, 2),
+                '0004.mp4': _prof(bases['B'], 4, 9), '0005.mp4': _prof(bases['B'], 5, 9),
+                '0006.mp4': _prof(bases['C'], 6, 15), '0007.mp4': _prof(bases['C'], 7, 15)}
+    names = sorted(profiles) + ['0009.mp4']
     data = {'attempts': {}}
-    da.set_attempt(data, '0004.mp4', 'B', tm.CONFIRMED)
-    da.set_attempt(data, '0003.mp4', 'A', tm.SUGGESTED, 0.9, level='auto')   # устарела
-    counts = tm.apply_suggestions(data, profiles, banks, sorted(profiles) + ['0009.mp4'],
-                                  roster={'A', 'B'})
+    da.set_attempt(data, '0001.mp4', 'A', tm.CONFIRMED)
+    da.set_attempt(data, '0006.mp4', 'A', tm.SUGGESTED, 0.9, level='auto')   # устарела
+    counts = tm.apply_suggestions(data, profiles, banks, names)
     a = data['attempts']
-    assert a['0004.mp4']['status'] == tm.CONFIRMED                 # не тронута
-    assert '0003.mp4' not in a                                     # C только в банке
-    assert a['0001.mp4'] == {'athlete': 'A', 'status': tm.SUGGESTED,
-                             'sim': a['0001.mp4']['sim'], 'level': ag.LEVEL_AUTO}
-    assert counts == {'confirmed': 1, 'none': 1, 'auto': 2, 'hint': 0}
-    # «двойник» A2 рядом с A: уровень по отрыву (hint) или снята
-    for f in (0.12, 0.15, 0.2, 0.3):
-        twin = bases['A'] + f * bases['B']
-        banks['A2'] = {'name': 'A2', 'vest': [twin / np.linalg.norm(twin)],
-                       'boat': [banks['A']['boat'][0]]}
-        s = ag.suggest_names([{'members': ['x']}], {'x': profiles['0001.mp4']}, banks)[0]
-        tm.apply_suggestions(data, profiles, banks, ['0001.mp4'], roster={'A', 'A2', 'B'})
-        if s['level'] == ag.LEVEL_HINT:
-            assert a['0001.mp4']['level'] == 'hint'
-            break
-    else:
-        pytest.fail('не нашлось случая hint')
+    assert a['0001.mp4']['status'] == tm.CONFIRMED                 # не тронута
+    for n in ('0002.mp4', '0003.mp4'):                             # группа A привязана
+        assert a[n]['athlete'] == 'A' and a[n]['level'] == 'auto'
+    for n in ('0004.mp4', '0005.mp4'):                             # B без подтверждённых
+        assert a[n]['athlete'] == 'B' and a[n]['level'] == 'hint'
+    assert '0006.mp4' not in a and '0007.mp4' not in a             # C только в банке
+    assert counts == {'confirmed': 1, 'auto': 2, 'hint': 2, 'none': 2, 'new_groups': 1}
+    assert tm.tile_label(a, '0004.mp4')[0] == tm.LABEL_HINT
+
+    # смешанная группа (подтверждены два разных атлета) - всё на проверку
+    data = {'attempts': {}}
+    da.set_attempt(data, '0001.mp4', 'A', tm.CONFIRMED)
+    da.set_attempt(data, '0002.mp4', 'B', tm.CONFIRMED)
+    tm.apply_suggestions(data, profiles, banks, names)
+    assert data['attempts']['0003.mp4']['level'] == 'hint'
+
+    # привязанная группа, но попытка сама ближе к другому - «X?», не авто
+    data = {'attempts': {}}
+    da.set_attempt(data, '0001.mp4', 'A', tm.CONFIRMED)
+    banks2 = dict(banks, A={'name': 'A', 'vest': [bases['B']], 'boat': [np.eye(18)[9]]})
+    tm.apply_suggestions(data, profiles, banks2, names)
+    assert data['attempts']['0002.mp4'] == {'athlete': 'A', 'status': tm.SUGGESTED,
+                                            'sim': data['attempts']['0002.mp4']['sim'],
+                                            'level': 'hint'}
 
 
 def test_attempt_candidates_and_needs_profile():
@@ -233,38 +244,6 @@ def test_prune_day_athletes(tmp_path):
     assert set(da.load_day(str(tmp_path))['attempts']) == {'CAM.MTS@12.00'}
 
 
-def test_roster_rules():
-    """Автоярлык - только атлету состава; вне состава и без состава -
-    подсказка на проверку."""
-    bases = {'A': _base(1), 'B': _base(2)}
-    banks = _banks(bases, {'A': 2, 'B': 9}, ['A', 'B'])
-    profiles = {'0001.mp4': _prof(bases['A'], 1, 2), '0002.mp4': _prof(bases['B'], 2, 9)}
-    names = sorted(profiles)
-
-    # состава нет (в дне ничего не подтверждено) - всё на проверку
-    data = {'attempts': {}}
-    counts = tm.apply_suggestions(data, profiles, banks, names)
-    assert counts['auto'] == 0 and counts['hint'] == 2
-    assert data['attempts']['0001.mp4']['athlete'] == 'A'
-    assert tm.tile_label(data['attempts'], '0001.mp4')[0] == tm.LABEL_HINT
-
-    # состав по подтверждённой попытке A: A - авто, B (вне состава) - подсказка
-    data = {'attempts': {}}
-    da.set_attempt(data, '0009.mp4', 'A', tm.CONFIRMED)
-    assert tm.day_roster(data) == {'A'}
-    counts = tm.apply_suggestions(data, profiles, banks, names)
-    assert data['attempts']['0001.mp4']['level'] == 'auto'
-    assert data['attempts']['0002.mp4'] == {'athlete': 'B', 'status': tm.SUGGESTED,
-                                            'sim': data['attempts']['0002.mp4']['sim'],
-                                            'level': 'hint'}
-    assert counts['auto'] == 1 and counts['hint'] == 1
-
-    # отмеченная карточка ленты добавляет в состав
-    assert tm.day_roster(data, extra={'B'}) == {'A', 'B'}
-    tm.apply_suggestions(data, profiles, banks, names, roster={'A', 'B'})
-    assert data['attempts']['0002.mp4']['level'] == 'auto'
-
-
 def test_old_profiles_not_compared():
     """Профиль старой версии (без version) с банками не сравнивается:
     ни подсказок, ни кандидатов в меню; в ленту/библиотеку не идёт."""
@@ -274,7 +253,7 @@ def test_old_profiles_not_compared():
     old = dict(_prof(bases['A'], 1, 2), version=None)
     assert tm.attempt_candidates(old, banks) == []
     data = {'attempts': {}}
-    counts = tm.apply_suggestions(data, {'0001.mp4': old}, banks, ['0001.mp4'], roster={'A'})
+    counts = tm.apply_suggestions(data, {'0001.mp4': old}, banks, ['0001.mp4'])
     assert data['attempts'] == {} and counts['auto'] == counts['hint'] == 0
     assert rm.build_cards(['c@1.00'], {'c@1.00': old}, {}, banks) == []
     assert ag.comparable({'x': old, 'y': _prof(bases['A'], 2, 2)}).keys() == {'y'}

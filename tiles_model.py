@@ -87,76 +87,74 @@ def attempt_candidates(profile, banks, limit=5, w_boat=ag.W_BOAT):
     return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
 
 
-def day_roster(day_data, canonical=None, extra=()):
-    """Состав дня: атлеты с подтверждёнными попытками/разметками в
-    athletes.yaml дня + extra (отмеченные карточки ленты)."""
-    roster = set()
-    for a in (day_data.get('attempts') or {}).values():
-        if a and a.get('status') == CONFIRMED and a.get('athlete'):
-            aid = canonical(a['athlete']) if canonical else a['athlete']
-            if aid:
-                roster.add(aid)
-    roster.update(x for x in extra if x)
-    return roster
-
-
-def suggest_for(profile, banks, roster, w_boat=ag.W_BOAT):
-    """Подсказка одной попытке с учётом состава дня.
-
-    Внутри дня большинство людей может не быть в библиотеке, и их уверенно
-    путает с похожими известными (замер 2026-08-22), поэтому:
-    - состава нет - любое совпадение только подсказка (на проверку);
-    - автоярлык - только атлету из состава, и если вне состава нет
-      совпадения сильнее;
-    - совпадение вне состава - подсказка («возможно, это X»).
-    -> (ключ атлета | None, похожесть, уровень)."""
-    one = ([{'members': ['x']}], {'x': profile})
-    free = ag.suggest_names(*one, banks, w_boat=w_boat)[0]
-    if not roster:
-        if free['level'] == ag.LEVEL_NONE:
-            return None, free['score'], ag.LEVEL_NONE
-        return free['athlete'], free['score'], ag.LEVEL_HINT
-    s = ag.suggest_names(*one, banks, roster=roster, w_boat=w_boat)[0]
-    outside = free['level'] != ag.LEVEL_NONE and free['athlete'] not in roster \
-        and free['score'] > s['score']
-    if s['level'] == ag.LEVEL_AUTO and not outside and s['not_in_roster'] is None:
-        return s['athlete'], s['score'], ag.LEVEL_AUTO
-    if outside:
-        return free['athlete'], free['score'], ag.LEVEL_HINT
-    if s['level'] != ag.LEVEL_NONE:
-        return s['athlete'], s['score'], ag.LEVEL_HINT
-    return None, s['score'], ag.LEVEL_NONE
-
-
 def apply_suggestions(day_data, profiles, banks, names, canonical=None,
-                      w_boat=ag.W_BOAT, roster=None):
-    """Раскладка подсказок по попыткам names с профилем текущей версии
-    (suggest_for): auto -> suggested level auto, hint -> suggested level
-    hint, иначе прежняя подсказка снимается. Подтверждённые не трогаются.
-    Ключи банков - локальные uuid (атлеты банков без локального -
-    пропускаются: подсказка должна указывать на атлета библиотеки).
-    roster - состав дня (None - day_roster(day_data)).
-    -> {'auto': n, 'hint': n, 'none': n, 'confirmed': n}."""
-    counts = {LABEL_AUTO: 0, LABEL_HINT: 0, LABEL_NONE: 0, LABEL_CONFIRMED: 0}
+                      w_boat=ag.W_BOAT, threshold=ag.GROUP_THRESHOLD):
+    """Подсказки попыткам names по группам дня.
+
+    Внутри дня большинства людей может не быть в библиотеке, и по одной
+    попытке их уверенно путает с похожими известными (замер 2026-08-22),
+    поэтому попытки дня группируются (group_attempts, threshold), и:
+    - группа с подтверждёнными попытками одного атлета X («привязана»):
+      авто X, если попытка и сама ближе всего к X (>= HINT), иначе «X?»;
+    - группа с подтверждёнными разными атлетами (смешанная): каждой
+      попытке - «Имя?» её лучшего кандидата (>= HINT), на проверку;
+    - группа без подтверждённых: «Имя?» лучшего кандидата группы, если
+      средняя похожесть группы на него >= HINT, иначе без подсказки.
+    Подтверждённые не трогаются; сравниваются только профили текущей
+    версии; ключи банков - локальные uuid.
+    -> {'auto', 'hint', 'none', 'confirmed', 'new_groups'} - new_groups:
+    групп без подтверждённых и без кандидата (новые люди - назвать)."""
+    counts = {LABEL_AUTO: 0, LABEL_HINT: 0, LABEL_NONE: 0, LABEL_CONFIRMED: 0,
+              'new_groups': 0}
     local = {k: v for k, v in banks.items() if ':' not in str(k)}
     profiles = ag.comparable(profiles)
-    if roster is None:
-        roster = day_roster(day_data, canonical)
+    day = day_data['attempts']
+    confirmed = {}
     for n in names:
-        cur = entry(day_data['attempts'], n, canonical)
+        cur = entry(day, n, canonical)
         if cur is not None and cur.get('status') == CONFIRMED:
+            confirmed[n] = cur['athlete']
             counts[LABEL_CONFIRMED] += 1
-            continue
-        p = profiles.get(n)
-        if p is None:
-            continue
-        aid, score, level = suggest_for(p, local, roster, w_boat)
+    sub = {n: profiles[n] for n in names if n in profiles}
+    groups = ag.group_attempts(sub, threshold, w_boat) if sub else []
+
+    def best(members):
+        s = ag.suggest_names([{'members': members}], sub, local, w_boat=w_boat)[0]
+        if s['candidate'] is not None and s['score'] >= ag.HINT_THRESHOLD:
+            return s['candidate'], s['score']
+        return None, s['score']
+
+    def put(n, aid, score, level):
         if level == ag.LEVEL_NONE:
-            day_data['attempts'].pop(n, None)
-            counts[LABEL_NONE] += 1
-            continue
-        da.set_attempt(day_data, n, aid, SUGGESTED, sim=score, level=level)
+            day.pop(n, None)
+        else:
+            da.set_attempt(day_data, n, aid, SUGGESTED, sim=score, level=level)
         counts[level] += 1
+
+    for g in groups:
+        bound = {confirmed[m] for m in g['members'] if m in confirmed}
+        free = [m for m in g['members'] if m not in confirmed]
+        if not free:
+            continue
+        if len(bound) == 1:
+            x = next(iter(bound))
+            for m in free:
+                cand, score = best([m])
+                if x not in local or cand == x:
+                    put(m, x, score, ag.LEVEL_AUTO)
+                else:
+                    put(m, x, round(ag._group_scores({'members': [m]}, sub, local,
+                                                     w_boat).get(x, 0.0), 4), ag.LEVEL_HINT)
+        elif bound:
+            for m in free:
+                cand, score = best([m])
+                put(m, cand, score, ag.LEVEL_HINT if cand else ag.LEVEL_NONE)
+        else:
+            cand, score = best(free)
+            for m in free:
+                put(m, cand, score, ag.LEVEL_HINT if cand else ag.LEVEL_NONE)
+            if cand is None:
+                counts['new_groups'] += 1
     return counts
 
 

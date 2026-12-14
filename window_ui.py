@@ -7,9 +7,8 @@ app.py без изменения поведения.
 
 Методы приложения - в WindowUiMixin (FreestyleParserApp наследует его).
 Mixin опирается на атрибуты приложения: root, _app_folder, log, main_frame/
-top_frame, frame_files/frame_roi/frame_output/frame_attempts/
-frame_athletes (шапки панелей), скроллируемые канвасы
-left_canvas/attempts_canvas/athletes_canvas/segments_canvas. Панель логов
+top_frame, frame_files/frame_roi/frame_output/frame_attempts (шапки
+панелей), скроллируемые канвасы left_canvas/attempts_canvas. Панель логов
 (frame_logs_wrap, logs_btn, log_text) создаёт _build_log_panel.
 """
 
@@ -325,28 +324,16 @@ class WindowUiMixin:
                              i18n.tr("Справка: Настройки обработки"))
         self._add_help_badge(self.frame_attempts, 'player',
                              i18n.tr("Справка: попытки и плеер"))
-        self._add_help_badge(self.frame_athletes, 'athletes',
-                             i18n.tr("Справка: Атлеты и Скан"))
         self._add_help_badge(self.frame_logs, 'logs',
                              i18n.tr("Справка: Логи"))
 
-        # Панель 'Атлеты / Скан': скрываемая целиком (кнопка-язычок внизу
-        # справа; при скрытии панель попыток расширяется).
-        # Временно скрыта вместе с панелью - вернуть вместе с right_frame.add
-        # self._ath_pane_visible = True
-        # self.ath_toggle = tk.Label(self.right_frame, text='⇥', cursor='hand2',
-        #                            font=('Arial', 9, 'bold'), padx=3,
-        #                            bg='#e8e8e8')
-        # self.ath_toggle.place(relx=1.0, rely=1.0, x=-26, y=-4, anchor='se')
-        # self.ath_toggle.bind('<Button-1>', lambda e: self._toggle_athletes())
 
     # === Колесо мыши / тачпад ===
 
     def _wheel_target(self, widget):
         """Скроллируемый канвас, в котором находится виджет (по цепочке
         родителей), или None"""
-        targets = (self.left_canvas, self.attempts_canvas,
-                   self.athletes_canvas, self.segments_canvas)
+        targets = (self.left_canvas, self.attempts_canvas)
         w = widget
         while w is not None:
             if w in targets:

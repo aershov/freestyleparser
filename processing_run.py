@@ -1,7 +1,6 @@
 """Запуск обработки и воркеры режимов: старт/стоп прогона, воркеры
-process_videos (авто: нарезать всё), process_scan (ручной скан разметок),
-process_attempts (сохранение попыток), process_athlete_scan (скан
-атлетов), нарезка попыток (ffmpeg remux, превью, журнал
+process_scan (ручной скан разметок), process_attempts (сохранение
+попыток), нарезка попыток (ffmpeg remux, превью, журнал
 attempts_index.yaml), точка продолжения прогона (processing_state.yaml),
 прогресс/ETA/место на диске, итоги прогона и оценка скорости режимов
 (speed_stats.yaml, пробы). Вынесено из app.py без изменения поведения.
@@ -15,7 +14,8 @@ _strategy/_mode_label/_ui_slowmo_factor/_strategy_disk_gb/STRATEGY_MODES
 (processing_ui.py), _mark_processed/_skip_missing_source/
 _available_sources/_is_source_video (day_files.py), on_candidate_found/
 save_candidates (scan_marks.py), _save_attempt_still/_still_time/
-generate_thumbnail (attempt_media.py), обёртки атрибуции атлетов (app.py).
+generate_thumbnail (attempt_media.py), _load/_save_profile_store
+(athletes_tiles.py).
 
 UI панели обработки (кнопки, стратегии, подсказки) - в processing_ui.py;
 логгер и диагностика ffmpeg/исходников - в diagnostics.py.
@@ -35,11 +35,10 @@ import traceback
 from tkinter import messagebox
 
 import cv2
-import numpy as np
 import yaml
 
 import i18n
-from utils import get_ffmpeg_path, get_ffprobe_path, has_audio_stream, zones_duplicate
+from utils import get_ffmpeg_path, get_ffprobe_path, has_audio_stream
 
 
 class _FileDone(namedtuple('_FileDone', 'file_index video_path')):
@@ -99,11 +98,11 @@ class ProcessingRunMixin:
         comp = self._probe_data()
         if comp:
             # стоимость сек видео: декодинг файла + YOLO-детекция;
-            # все режимы теперь на едином кейфрейм-скане, атлет-режимы
-            # добавляют reid-эмбеддинги по сэмплам зон (~x1.5)
+            # все режимы теперь на едином кейфрейм-скане, сохранение
+            # попыток добавляет reid-эмбеддинги по сэмплам зон (~x1.5)
             cost = 1.0 / comp['user_rate'] + \
                 comp['user_density'] / (comp['ref_rate'] * comp['ref_density'])
-            if mode in ('attempts', 'athletes'):
+            if mode == 'attempts':
                 cost *= 1.5
             factor = 60.0 * cost  # сек прогона на минуту видео
             return factor, i18n.tr("по пробе")
@@ -403,7 +402,7 @@ class ProcessingRunMixin:
         self._run_est_total = self._predicted_run_sec()
         self._disk_check_t = 0.0
         # предупреждение о месте: пишущим режимам нужно ~размер исходников
-        if self._run_mode in ('auto', 'attempts'):
+        if self._run_mode == 'attempts':
             need = self._strategy_disk_gb()
             free = self._disk_free_gb()
             if free is not None and free < need:
@@ -421,14 +420,12 @@ class ProcessingRunMixin:
         self.log(i18n.tr("Запускаем процессинг файлов с roi={roi}", roi=self.roi))
         # Запускаем обработку в отдельном потоке
         strategy = self._strategy()
-        if strategy == 'manual':
-            self._start_worker(self.process_scan)
-        elif strategy == 'attempts':
+        # режимы: 'manual' (скан разметок) и 'attempts' (сохранение
+        # попыток); легаси-коды processing.yaml маппятся при загрузке
+        if strategy == 'attempts':
             self._start_worker(self.process_attempts)
-        elif strategy == 'athletes':
-            self._start_worker(self.process_athlete_scan)
         else:
-            self._start_worker(self.process_videos)
+            self._start_worker(self.process_scan)
 
     def _start_worker(self, target):
         """Запускает поток обработки со страховкой: любая ошибка внутри воркера
@@ -497,125 +494,6 @@ class ProcessingRunMixin:
 
     # === Воркеры режимов ===
 
-    def process_videos(self):
-        """Обрабатывает видео в отдельном потоке (авто-режим: нарезать всё).
-        Детекция - стриминговый скан по ключевым кадрам; нарезка каждой
-        попытки - в фоновом потоке через очередь, детекция не ждёт диск.
-        Прерванный прогон (сон, обрыв, кнопка Стоп) продолжается по
-        processing_state.yaml: fresh-запуск всегда с попытки №1 с перезаписью,
-        «Продолжить» - с последней нарезанной попытки."""
-        t0 = time.time()
-        try:
-            from splitter import process_video
-            files = list(self.selected_files)
-
-            state = self._load_resume_state()
-            if state:
-                start_file_index = int(state.get('file_index', 0))
-                resume_pos = float(state.get('pos', 0.0))
-                begin_number = self._run_last_number + 1
-            else:
-                start_file_index = 0
-                resume_pos = 0.0
-                begin_number = 1
-                self._clear_processing_state()
-
-            # Очередь нарезки: детектор только кладёт попытки, отдельный
-            # поток нарезает (remux ~1-3с на попытку) и коммитит точку
-            # продолжения (см. _cut_attempt_now)
-            cut_q = queue.Queue()
-            # дедуп перекрывающихся зон (как в ручном скане). При резюме
-            # список заполняется из журнала: с отдельными попытками на
-            # каждого атлета точка продолжения может стоять в начале ещё
-            # идущей попытки другого атлета, и уже нарезанные попытки после
-            # неё найдутся повторно
-            split = bool(self.processing_params.get('split_athletes', 1.0))
-            self._cut_dedup_seen = []
-            if state:
-                self._cut_dedup_seen = [
-                    (e.get('source'), float(e.get('start', 0)), float(e.get('end', 0)))
-                    for e in self._load_attempts_index() if e.get('source')]
-            self._cut_dedup_lock = threading.Lock()
-
-            def progress_hook(fi, fc, si, sc):
-                if fi != cur_file['idx']:
-                    cur_file['idx'] = fi
-                    # файл закоммичен целиком
-                    self._save_processing_state('auto', fi, 0.0,
-                                                self._run_last_number or None)
-                self.on_processing_progress(fi, fc, si, sc)
-
-            cur_file = {'idx': start_file_index}
-
-            def _cutter():
-                while True:
-                    attempt = cut_q.get()
-                    if attempt is None:
-                        break
-                    try:
-                        self._cut_attempt_now(attempt)
-                    except Exception as e:
-                        self.log(i18n.tr("Ошибка нарезки попытки {n}: {err}",
-                                         n=attempt.number, err=e), logging.ERROR)
-                    cut_q.task_done()
-
-            cutter = threading.Thread(target=_cutter, daemon=True)
-            cutter.start()
-
-            def on_attempt(attempt):
-                # тот же дедуп, что в ручном скане: зона, пересекающаяся
-                # с уже нарезанной, - дубль области (паддинги смыкаются)
-                with self._cut_dedup_lock:
-                    for (f, s, e) in self._cut_dedup_seen:
-                        if f == os.path.basename(attempt.source_video) and \
-                                zones_duplicate(s, e, attempt.start, attempt.end,
-                                                split):
-                            self.log(i18n.tr("Зона ({src} ~{start:.0f}с) пересекается "
-                                             "с уже нарезанной - пропускаю",
-                                             src=os.path.basename(attempt.source_video),
-                                             start=attempt.start))
-                            return True
-                    self._cut_dedup_seen.append(
-                        (os.path.basename(attempt.source_video),
-                         attempt.start, attempt.end))
-                cut_q.put(attempt)
-                return True  # остановка - через should_continue
-
-            try:
-                learned_out = {}
-                process_video(files, self.roi, on_attempt, begin_number,
-                              params=self.processing_params,
-                              progress_callback=progress_hook,
-                              should_continue=lambda: self.processing,
-                              slowmo_factor=self._active_slowmo_factor,
-                              scan_mode=True,
-                              log_fn=self.log,
-                              start_file_index=start_file_index,
-                              resume_pos=resume_pos,
-                              learned=self._learned_seed(),
-                              learned_out=learned_out,
-                              entry_zone=getattr(self, 'entry_zone', None))
-                self._store_learned(learned_out)
-            finally:
-                cut_q.put(None)
-                cutter.join(timeout=600)
-            self.log(i18n.tr("Файлы {files} успешно обработаны.", files=files))
-            if self.processing:
-                for f in files:
-                    if os.path.exists(f):
-                        self._mark_processed(f, 'auto')
-                self._clear_processing_state()
-                self.log(i18n.tr("Прогон завершён полностью - точка продолжения сброшена"))
-            self._log_processing_summary(i18n.tr("Нарезка всех попыток (авто)"),
-                                         self.selected_files, t0, self.processing)
-        except Exception as e:
-            error_trace = traceback.format_exc()
-            self.log(i18n.tr("Ошибка обработки: {err} {trace}", err=e, trace=error_trace))
-        finally:
-            self.scan_running = False
-            self.processing = self.cut_running
-            self.root.after(0, lambda: self._after_worker_ui(self.processing))
-
     def process_scan(self):
         """Сканирует файлы и собирает кандидатов попыток (ручной режим).
         Кандидаты неточные (шаг SCAN_INTERVAL), нарезаются после подтверждения.
@@ -679,9 +557,9 @@ class ProcessingRunMixin:
                                  n=len(stale), names=', '.join(stale)))
                 for n in stale:
                     del store[n]
-            # мёртвые привязки маппинга - до построения банков и нумерации,
-            # иначе новая попытка с тем же номером унаследует чужую привязку
-            self._prune_athlete_mapping()
+            # подписи атлетов на удалённые клипы - до нумерации, иначе новая
+            # попытка с тем же номером унаследует чужую подпись
+            self._prune_day_athletes()
             # атрибуция атлетов на текущем этапе отключена: режим только
             # нарезает попытки (единый кейфрейм-детектор, без OSNet/банков)
             # Единая точка продолжения: резюме по закоммиченной зоне
@@ -697,7 +575,7 @@ class ProcessingRunMixin:
 
             # Очередь нарезки: скан-поток только отдаёт границы попыток,
             # отдельный поток снимает превью и режет (remux) - детекция
-            # не ждёт диск (как в авто-режиме, см. process_videos)
+            # не ждёт диск
             cut_q = queue.Queue()
             self._cut_dedup_seen = []
             self._cut_dedup_lock = threading.Lock()
@@ -821,156 +699,6 @@ class ProcessingRunMixin:
             self.processing = False
             self.post_ui(lambda: self._after_worker_ui(False))
             self.post_ui(self.update_attempt_thumbnails)
-            self.post_ui(self.update_athlete_list)
-
-    def process_athlete_scan(self):
-        """Стратегия 'Скан атлетов': тот же keyframe-сплиттер, но БЕЗ нарезки
-        клипов - сегменты присутствия атлетов с мгновенной атрибуцией по
-        банкам (локальный маппинг + глобальный реестр). Результаты - в
-        segments.yaml + segment_profiles.npz, показываются на вкладке 'Скан'.
-        Подтверждение сегмента пополняет реестр."""
-        t0 = time.time()
-        try:
-            import splitter  # лениво: torch+ultralytics
-            # ROI как в сканировании (полигон/прям без преобразований)
-            roi = self.roi
-            self._prune_athlete_mapping()
-            banks = self._athlete_banks(self._load_profile_store())
-            if banks:
-                self.log(i18n.tr("Банки атлетов: {names}", names=', '.join(banks.keys())))
-            else:
-                self.log(i18n.tr("Банков нет - сегменты будут 'не разобрано'; "
-                                 "подтвердите атлета на строке сегмента - банк пополнится"))
-            segs = list(self.athlete_segments)
-            profiles = self._segment_profiles
-            state = {'counter': 0, 'file': None,
-                     'num': max([s.get('num', 0) for s in segs] or [0]) + 1}
-
-            def on_segment_found(r):
-                src = r['source']
-                base = os.path.basename(src)
-                if state['file'] != base:
-                    # повторный скан файла заменяет его старые сегменты
-                    state['file'] = base
-                    state['counter'] = 0
-                    segs[:] = [s for s in segs if s['file'] != base]
-                    for k in [k for k in profiles if k.startswith(base + '#')]:
-                        del profiles[k]
-                key = f"{base}#{state['counter']}"
-                state['counter'] += 1
-                seg = {'key': key, 'file': base, 'source': src,
-                       'num': state['num'],
-                       'start': round(float(r['start']), 2),
-                       'end': round(float(r['end']), 2),
-                       'thumb_t': round(float(r.get('thumb_t') or r['start']), 2),
-                       'athlete': None, 'sim': None, 'confirmed': False}
-                state['num'] += 1
-                srt = []
-                if r['reid'] is not None:
-                    vest_full = np.concatenate([r['vest'], r['reid']]) \
-                        if r['vest'] is not None else r['reid']
-                    n = np.linalg.norm(vest_full)
-                    prof = {'vest': vest_full / max(n, 1e-9),
-                            'boat': r['boat'] if r['boat'] is not None else np.zeros(18)}
-                    if r.get('profile_version'):
-                        prof['version'] = r['profile_version']
-                    profiles[key] = prof
-                    sims = {a: self._attempt_athlete_sim(prof, b)[0]
-                            for a, b in banks.items()}
-                    srt = sorted(sims.items(), key=lambda kv: -kv[1])
-                    if srt:
-                        best, s = srt[0]
-                        second = srt[1][1] if len(srt) > 1 else 0.0
-                        seg['sim'] = round(float(s), 3)
-                        if s >= self.attribution.ATTEMPT_SIM_THRESHOLD and \
-                                s - second >= self.attribution.ATTEMPT_SIM_MARGIN:
-                            seg['athlete'] = best
-                segs.append(seg)
-                if seg['athlete']:
-                    who = f"{seg['athlete']} {seg['sim'] * 100:.0f}%"
-                elif srt:
-                    who = f"{srt[0][0]} {seg['sim'] * 100:.0f}%?"
-                else:
-                    who = i18n.tr("не разобрано")
-                self.log(i18n.tr("  Сегмент №{num}: {who} — {start:.1f}–{end:.1f}с "
-                                 "({file})", num=seg['num'], who=who,
-                                 start=seg['start'], end=seg['end'], file=base))
-                # живое обновление панели: сегменты появляются по мере скана
-                self.athlete_segments = list(segs)
-                self.need_update_segments = True
-                self.need_update_attempts = True  # плитки в основной сетке
-
-            # Единая точка продолжения: резюме по закоммиченным файлам
-            resume = self._load_resume_state()
-            resume_file_index = int(resume.get('file_index', 0)) if resume else 0
-
-            for file_index, video_path in enumerate(self.selected_files):
-                if not self.processing:
-                    break
-                if file_index < resume_file_index:
-                    # резюме: файлы до точки продолжения закоммичены полностью
-                    self.log(i18n.tr("[{i}/{n}] {file}: уже обработан - пропускаю",
-                                     i=file_index + 1, n=len(self.selected_files),
-                                     file=os.path.basename(video_path)))
-                    continue
-                if self._skip_missing_source(video_path, file_index):
-                    continue
-                base = os.path.splitext(os.path.basename(video_path))[0]
-                self.log(i18n.tr("[{i}/{n}] "
-                                 "Скан атлетов: {file} ...", i=file_index + 1,
-                                 n=len(self.selected_files),
-                                 file=os.path.basename(video_path)))
-                self._log_source_diagnostics(video_path)
-                f_t0 = time.time()
-                f_size = 0
-                try:
-                    f_size = os.path.getsize(video_path)
-                except OSError:
-                    pass
-                tmp_dir = os.path.join(self.output_folder, f".scan_tmp_{base}")
-                try:
-                    splitter.process_video_athletes(
-                        video_path, roi,
-                        should_continue=lambda: self.processing,
-                        log_cb=self.log,
-                        params=self.processing_params,
-                        reid_embed_rate=float(self.processing_params.get('reid_embed_rate', 5)),
-                        slowmo_factor=self._active_slowmo_factor,
-                        attempt_found_cb=lambda r, src=video_path: on_segment_found({**r, 'source': src}),
-                        progress_cb=lambda pos, tot, fi_=file_index, nf=len(self.selected_files):
-                            self.on_processing_progress(fi_, nf, pos, tot))
-                except Exception as e:
-                    self.log(i18n.tr("Ошибка обработки {file}: {err}", file=base, err=e), logging.ERROR)
-                    continue
-                finally:
-                    shutil.rmtree(tmp_dir, ignore_errors=True)
-                self._log_file_done(base, f_size, f_t0)
-                if self.processing:
-                    self._mark_processed(video_path, 'athletes')
-                    # файл закоммичен целиком
-                    self._save_processing_state('athletes', file_index + 1, 0.0,
-                                                self._run_last_number or None)
-
-            self.athlete_segments = segs
-            self._save_segments()
-            self._save_segment_profiles()
-            self.log(i18n.tr("Скан атлетов завершён: {n} сегментов. "
-                             "Подтверждайте атлетов на вкладке 'Скан'", n=len(segs)))
-            if self.processing:
-                self._clear_processing_state()
-                self.log(i18n.tr("Прогон завершён полностью - точка продолжения сброшена"))
-            self._log_processing_summary(i18n.tr("Скан атлетов"),
-                                         self.selected_files, t0, self.processing)
-        except Exception as e:
-            self.log(i18n.tr("Ошибка скана атлетов: {err} {trace}", err=e,
-                             trace=traceback.format_exc()), logging.ERROR)
-        finally:
-            self.processing = False
-            self.need_update_segments = True
-            self.root.after(0, lambda: self._after_worker_ui(False))
-            self.root.after(0, self._raise_scan_tab)
-
-    # === Нарезка попыток (ffmpeg remux + превью + журнал) ===
 
     def _cut_queue_worker(self, cut_q, mode):
         """Поток нарезки режима «Сохранение попыток»: режет попытки из
@@ -1189,7 +917,7 @@ class ProcessingRunMixin:
         self.log(i18n.tr("Видео попытки готово: {file}", file=output_file))
         # Единый коммит точки продолжения: попытка полностью нарезана ->
         # двигаем processing_state.yaml (для auto и attempts)
-        if self._run_mode in ('auto', 'attempts'):
+        if self._run_mode == 'attempts':
             fi = self._run_file_index(attempt.source_video)
             if fi is not None:
                 # resume_pos: попытка другого атлета ещё идёт - продолжать
@@ -1227,7 +955,7 @@ class ProcessingRunMixin:
     def _check_disk_space_running(self):
         """Периодическая проверка в пишущих режимах: место кончилось -
         корректная остановка (точка продолжения коммитится по попыткам)."""
-        if self._run_mode not in ('auto', 'attempts'):
+        if self._run_mode != 'attempts':
             return
         free = self._disk_free_gb()
         if free is not None and free < 0.5:

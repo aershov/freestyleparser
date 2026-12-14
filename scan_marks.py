@@ -1,20 +1,16 @@
 """Разметки под сеткой попыток: кандидаты ручного скана (состояние,
-candidates.yaml, плитки, нарезка отмеченных) и сегменты скана атлетов
-(плитки, выбор, догенерация превью). Вынесено из app.py без изменения
-поведения; режим «Просмотр без сохранения» (live-скан), чья кнопка была
-убрана из UI, удалён.
+candidates.yaml, плитки, нарезка отмеченных). Сегменты старого «скана
+атлетов» удалены (линия 2.x: лента «Атлеты дня», athletes_ribbon.py).
 
 Методы приложения - в ScanMarksMixin (FreestyleParserApp наследует его).
 Mixin опирается на атрибуты и методы приложения: output_folder,
-processing_params, candidates/_candidates_lock,
-athlete_segments/selected_segments, attempts_scrollable_frame, TILE_W/TILE_H
+processing_params, candidates/_candidates_lock, attempts_scrollable_frame,
+TILE_W/TILE_H
 и _fit_photo/_thumb_photo (AttemptsGridMixin), log, _attach_tooltip,
 _after_worker_ui, _save_attempt_still, _cut_attempt_now,
 _estimate_output_bytes и др.
 
-Атрибуция атлетов (чип/подтверждение сегмента, confirm_segment,
-_on_segment_select, обёртки _registry_*/_segments_*/_auto_assign_*)
-остаются в app.py; обработка с воркерами (process_*) - в processing_run.py.
+Обработка с воркерами (process_*) - в processing_run.py.
 """
 
 import logging
@@ -35,7 +31,7 @@ from utils import zones_duplicate
 
 
 class ScanMarksMixin:
-    """Кандидаты ручного скана и сегменты скана (см. docstring модуля)."""
+    """Кандидаты ручного скана (см. docstring модуля)."""
 
     # === Кандидаты ручного скана (разметки попыток) ===
 
@@ -133,14 +129,11 @@ class ScanMarksMixin:
         with self._candidates_lock:
             selected = [c for c in self.candidates
                         if c['status'] == 'pending' and c.get('selected')]
-        sel_keys = getattr(self, 'selected_segments', set())
-        n = len(selected) + len(sel_keys)
+        n = len(selected)
         # компактный текст: панель попыток узкая, длинная подпись обрезается
         text = i18n.tr("✂️ Нарезать")
         if n > 0:
-            srcs = [self._cut_item_source(c) for c in selected] + \
-                [self._cut_item_source(s) for s in self.athlete_segments
-                 if s.get('key') in sel_keys]
+            srcs = [self._cut_item_source(c) for c in selected]
             if not any(f and os.path.exists(f) for f in srcs):
                 btn.config(state=tk.DISABLED, text=i18n.tr("✂️ Нет исходников"))
                 return
@@ -162,22 +155,17 @@ class ScanMarksMixin:
             btn.config(state=tk.DISABLED, text=text)
 
     def _cut_item_source(self, it):
-        """Абсолютный путь исходника разметки или сегмента скана. У
-        сегмента 'file' - только имя файла (для подписи), полный путь - в
-        'source'; у кандидата 'file' - уже абсолютный путь."""
+        """Абсолютный путь исходника разметки ('file' - уже абсолютный)."""
         src = it.get('source') or it.get('file') or ''
         return self.get_absolute_path(src) if src else ''
 
     def cut_selected_candidates(self):
-        """Нарезает выбранных кандидатов (точный анализ) и сегменты скана
-        (прямой remux). Может запускаться во время сканирования."""
+        """Нарезает выбранных кандидатов (прямой remux). Может запускаться
+        во время сканирования."""
         with self._candidates_lock:
             selected = [c for c in self.candidates
                         if c['status'] == 'pending' and c.get('selected')]
-        selected_segs = [s for s in self.athlete_segments
-                         if s.get('key') in self.selected_segments
-                         and not s.get('cut_as')]
-        if not selected and not selected_segs:
+        if not selected:
             messagebox.showwarning(i18n.tr("Предупреждение"), i18n.tr("Не выбрано ни одной разметки"))
             return
         if self.cut_running:
@@ -191,14 +179,14 @@ class ScanMarksMixin:
         self._progress_percent = 0.0
         self.progress_var.set(0)
         self.log(i18n.tr("Нарезка {n} разметок, слоумо "
-                         "{slowmo}", n=len(selected) + len(selected_segs),
+                         "{slowmo}", n=len(selected),
                          slowmo=(i18n.tr("1/{f}", f=self._active_slowmo_factor)
                                  if self._active_slowmo_factor > 1 else i18n.tr("нет"))))
         threading.Thread(target=self._cut_candidates_thread,
-                         args=(selected, selected_segs), daemon=True).start()
+                         args=(selected,), daemon=True).start()
 
-    def _cut_candidates_thread(self, selected, selected_segs=None):
-        """Нарезка выбранных разметок и сегментов скана: границы от единого
+    def _cut_candidates_thread(self, selected):
+        """Нарезка выбранных разметок: границы от единого
         кейфрейм-детектора скана, прямой remux с preroll/padding. Отдельной
         точной стадии больше нет - детектор один, границы уже точные."""
         t0 = time.time()
@@ -210,8 +198,7 @@ class ScanMarksMixin:
             with self._candidates_lock:
                 cut_windows = [(c['file'], c['start'], c['end'])
                                for c in self.candidates if c['status'] == 'cut']
-            items = [('cand', c) for c in selected] + \
-                [('seg', s) for s in (selected_segs or [])]
+            items = [('cand', c) for c in selected]
             items.sort(key=lambda kv: (self._cut_item_source(kv[1]),
                                        float(kv[1].get('start', 0))))
             number = self._next_attempt_number()
@@ -252,36 +239,20 @@ class ScanMarksMixin:
                     name = f"{number:04d}.mp4"
                     cut += 1
                     cut_windows.append((src, start, end))
-                    if kind == 'cand':
-                        it['status'] = 'cut'
-                        prof = self.attribution.candidate_profile(src, start)
-                        if prof is not None:
-                            store[name] = dict(prof)
-                        # подтверждённое в ленте «Атлеты дня» имя - на клип
-                        self._ribbon_on_cut(src, start, name)
-                    else:
-                        it['cut_as'] = name
-                        prof = self._segment_profiles.get(it.get('key'))
-                        if prof is not None:
-                            store[name] = {'vest': prof['vest'], 'boat': prof['boat']}
-                            if prof.get('version'):
-                                store[name]['version'] = prof['version']
-                        athlete = it.get('athlete')
-                        if it.get('confirmed') and athlete:
-                            lst = self.athlete_mapping.setdefault(athlete, [])
-                            if name not in lst:
-                                lst.append(name)
-                            self.save_athlete_mapping()
+                    it['status'] = 'cut'
+                    prof = self.attribution.candidate_profile(src, start)
+                    if prof is not None:
+                        store[name] = dict(prof)
+                    # подтверждённое в ленте «Атлеты дня» имя - на клип
+                    self._ribbon_on_cut(src, start, name)
                 else:
                     skipped += 1
                 number += 1
                 self.save_candidates()
             self._save_profile_store(store)
-            self._save_segments()
             self.log(i18n.tr("Нарезка завершена: {cut} нарезано, {skip} пропущено "
                              "за {sec:.0f}с", cut=cut, skip=skipped,
                              sec=time.time() - t0))
-            self.refresh_auto_assignments(store=store)
         except Exception as e:
             self.log(i18n.tr("Ошибка нарезки разметок: {err} {trace}", err=e,
                              trace=traceback.format_exc()), logging.ERROR)
@@ -289,11 +260,8 @@ class ScanMarksMixin:
             self.cut_running = False
             self.processing = self.scan_running
             still_busy = self.processing
-            self.selected_segments.clear()
             self.need_update_attempts = True
-            self.need_update_segments = True
             self.post_ui(lambda: self._after_worker_ui(still_busy))
-            self.post_ui(self.update_athlete_list)
 
     def clear_pending_candidates(self):
         """Удаляет всех неподтверждённых (ненарезанных) кандидатов - для чистого
@@ -524,167 +492,3 @@ class ScanMarksMixin:
 
             next_row = crow + 1
         return pending, next_row
-
-    # === Сегменты скана атлетов под сеткой ===
-
-    def _render_scan_segments(self, next_row, max_cols):
-        """Сегменты скана атлетов (режим «обзор без сохранения») под
-        сеткой: заголовок блока в ряду next_row. Возвращает segs."""
-        segs = sorted(self.athlete_segments,
-                      key=lambda s: (s.get('file', ''), s.get('start', 0)))
-        if segs:
-            names = list(self.athlete_mapping)
-            names += [n for n in self._registry_banks() if n not in names]
-            names += [n for n in self._base_banks() if n not in names]
-            filt = self.filter_var.get()
-            seg_row = next_row
-            sep_frame = tk.Frame(self.attempts_scrollable_frame)
-            sep_frame.grid(row=seg_row, column=0, columnspan=max_cols, pady=(12, 2))
-            tk.Label(sep_frame,
-                     text=i18n.tr("—— Разметки попыток — с атлетами ({n}) ——",
-                                  n=len(segs)),
-                     fg="#555555").pack(side=tk.LEFT)
-            tk.Button(sep_frame, text="☑", width=3, bd=1,
-                      command=lambda: self._select_all_segments(True)).pack(side=tk.LEFT, padx=2)
-            tk.Button(sep_frame, text="☐", width=3, bd=1,
-                      command=lambda: self._select_all_segments(False)).pack(side=tk.LEFT, padx=2)
-            self._attach_tooltip(sep_frame,
-                                 i18n.tr("Выбрать все / снять все - по видимым с учётом фильтра;\n"
-                                         "«Нарезать» режет выбранные сегменты из исходника"))
-            missing_thumbs = []
-            srow, scol = seg_row + 1, 0
-            shown = 0
-            for seg in segs:
-                if seg.get('cut_as'):
-                    continue  # уже нарезан как попытка
-                athlete = seg.get('athlete')
-                if filt == i18n.tr('Неизвестно') and athlete:
-                    continue
-                if filt == i18n.tr('На подтверждение') and seg.get('confirmed'):
-                    continue
-                if filt not in (i18n.tr('Все'), i18n.tr('Неизвестно'),
-                                i18n.tr('На подтверждение')) and athlete != filt:
-                    continue
-                shown += 1
-                sframe = tk.Frame(self.attempts_scrollable_frame)
-                sframe.grid(row=srow, column=scol, padx=5, pady=5)
-                jpg = self._segment_thumb_path(seg)
-                photo = None
-                if os.path.exists(jpg):
-                    try:
-                        photo = self._thumb_photo(jpg)
-                    except Exception:
-                        photo = None
-                else:
-                    missing_thumbs.append(dict(seg))
-                img_label = tk.Label(sframe, image=photo,
-                                     width=self.TILE_W, height=self.TILE_H,
-                                     text='…' if photo is None else '')
-                img_label.image = photo
-                img_label.pack()
-                # клик - открыть плеер на моменте сегмента
-                for w in (img_label,):
-                    w.bind('<Button-1>', lambda e, s=seg: self.open_video(
-                        s.get('source'), at_real_seconds=s.get('thumb_t')))
-                name_frame = tk.Frame(sframe)
-                name_frame.pack()
-                seg_var = tk.BooleanVar(value=seg.get('key') in self.selected_segments)
-                seg_var.trace_add('write', lambda *_a, k=seg.get('key'), v=seg_var:
-                                  self._on_segment_check(k, v))
-                tk.Checkbutton(name_frame, variable=seg_var).pack(side=tk.LEFT, padx=(0, 3))
-                seg_choices = [i18n.tr('— снять'), i18n.tr('➕ Новый / поиск…')] + names
-                if seg.get('confirmed'):
-                    chip = self._athlete_chip(
-                        name_frame, f"{athlete}", seg_choices,
-                        lambda ch, s=seg: self._on_segment_select(s, ch),
-                        bg='#4caf50')
-                elif athlete:
-                    chip = self._athlete_chip(
-                        name_frame, f"{athlete}", seg_choices,
-                        lambda ch, s=seg: self._on_segment_select(s, ch),
-                        bg='#ff9800')
-                    ok = tk.Label(name_frame, text=f"✓{seg.get('sim', 0) * 100:.0f}%",
-                                  bg='#4caf50', fg='white',
-                                  font=('Arial', 8, 'bold'), cursor='hand2',
-                                  padx=3, pady=1)
-                    ok.bind('<Button-1>',
-                            lambda e, s=seg, b=athlete: self.confirm_segment(s, b))
-                    ok.pack(side=tk.LEFT)
-                else:
-                    chip = self._athlete_chip(
-                        name_frame, None, seg_choices,
-                        lambda ch, s=seg: self._on_segment_select(s, ch))
-                chip.pack(side=tk.LEFT)
-                t0, t1 = seg.get('start', 0.0), seg.get('end', 0.0)
-                tk.Label(sframe, font=('Arial', 8), fg='#555',
-                         text=f"№{seg.get('num', '?')}  "
-                              f"{os.path.splitext(seg.get('file', '?'))[0]}  "
-                              f"{int(t0 // 60)}:{t0 % 60:04.1f}–{int(t1 // 60)}:{t1 % 60:04.1f}"
-                          ).pack()
-                scol += 1
-                if scol >= max_cols:
-                    scol = 0
-                    srow += 1
-            if missing_thumbs and not getattr(self, '_seg_thumbs_running', False):
-                self._seg_thumbs_running = True
-                threading.Thread(target=self._generate_segment_thumbs,
-                                 args=(missing_thumbs,), daemon=True).start()
-        return segs
-
-    def _segment_thumb_path(self, seg):
-        """Файл превью сегмента скана (кадр исходника на thumb_t)."""
-        return os.path.join(self.output_folder, f"seg_{seg.get('key', '')}.jpg")
-
-    def _on_segment_check(self, key, var):
-        """Галка выбора сегмента для нарезки."""
-        if var.get():
-            self.selected_segments.add(key)
-        else:
-            self.selected_segments.discard(key)
-        self.update_cut_button_state()
-
-    def _select_all_segments(self, select):
-        """Выбрать все / снять все по ВИДИМЫМ сегментам (с учётом фильтра)."""
-        filt = self.filter_var.get()
-        for seg in self.athlete_segments:
-            if seg.get('cut_as'):
-                continue
-            athlete = seg.get('athlete')
-            visible = True
-            if filt == i18n.tr('Неизвестно'):
-                visible = not athlete
-            elif filt == i18n.tr('На подтверждение'):
-                visible = not seg.get('confirmed')
-            elif filt not in (i18n.tr('Все'), i18n.tr('Неизвестно'),
-                              i18n.tr('На подтверждение')):
-                visible = athlete == filt
-            if not visible:
-                continue
-            if select:
-                self.selected_segments.add(seg.get('key'))
-            else:
-                self.selected_segments.discard(seg.get('key'))
-        self.need_update_attempts = True
-        self.update_cut_button_state()
-
-    def _generate_segment_thumbs(self, segs):
-        """Фоновая догенерация превью сегментов (кадр исходника на thumb_t):
-        ffmpeg-сик по большому MTS - секунды, нельзя на UI-потоке."""
-        for seg in segs:
-            jpg = self._segment_thumb_path(seg)
-            if os.path.exists(jpg):
-                continue
-            try:
-                t = float(seg.get('thumb_t') or seg.get('start') or 0.0)
-                self._save_attempt_still(seg.get('source'), jpg, t,
-                                         self._active_slowmo_factor)
-            except Exception as e:
-                self.log(i18n.tr("Ошибка превью сегмента {key}: {err}",
-                                 key=seg.get('key', '?'), err=e), logging.WARNING)
-        self._seg_thumbs_running = False
-        try:
-            if self._winfo_exists_safe():
-                self.root.after(0, self._refresh_after_thumbs)
-        except RuntimeError:
-            pass
-

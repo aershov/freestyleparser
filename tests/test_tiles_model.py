@@ -206,3 +206,27 @@ def test_library_rows_and_merge_order(tmp_path):
     lib.add_sample(a, _vec(2), None)
     by = {r[0]: r for r in tm.library_rows(lib)}
     assert tm.merge_order(by, b, a) == (a, b)      # поровну - «это я»
+
+
+def test_prune_day_athletes(tmp_path):
+    """Подписи на удалённые клипы убираются; ключи разметок не трогаются."""
+    import athletes_tiles
+
+    class Host(athletes_tiles.AthletesTilesMixin):
+        output_folder = str(tmp_path)
+
+        def _ribbon_lock_obj(self):
+            import threading
+            return threading.Lock()
+
+    (tmp_path / '0001.mp4').write_bytes(b'')
+    data = {'attempts': {}}
+    da.set_attempt(data, '0001.mp4', 'a', tm.CONFIRMED)
+    da.set_attempt(data, '0002.mp4', 'a', tm.CONFIRMED)
+    da.set_attempt(data, 'CAM.MTS@12.00', 'a', tm.CONFIRMED)
+    da.save_day(str(tmp_path), data)
+    h = Host()
+    assert h._prune_day_athletes() == 1
+    assert set(da.load_day(str(tmp_path))['attempts']) == {'0001.mp4', 'CAM.MTS@12.00'}
+    assert h._prune_day_athletes(['0001.mp4']) == 1
+    assert set(da.load_day(str(tmp_path))['attempts']) == {'CAM.MTS@12.00'}

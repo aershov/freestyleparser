@@ -1537,9 +1537,6 @@ def process_video(input_paths, roi, callback, begin_attempt_number=1, params=Non
     _kf_prefetch_cleanup()
 
 
-# Атрибутика атлетов вынесена в athlete_attribution.py (алиас для
-# совместимости: process_video_athletes и старый код ссылаются на имя)
-from athlete_attribution import AthleteZoneProfiler as _AthleteZoneProfiler  # noqa: E402,F401
 # профиль попытки - по треку главного атлета (track_profile.py)
 import track_profile as _track_profile  # noqa: E402
 from track_profile import TrackZoneProfiler as _TrackZoneProfiler  # noqa: E402

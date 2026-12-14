@@ -357,3 +357,30 @@ class AthletesTilesMixin:
     def open_athletes_window(self):
         from athletes_window import AthletesWindow
         AthletesWindow(self)
+
+    # === Профили попыток и чистка подписей ===
+
+    def _load_profile_store(self):
+        return self.attribution.load_profile_store()
+
+    def _save_profile_store(self, store):
+        self.attribution.save_profile_store(store)
+
+    def _prune_day_athletes(self, names=None):
+        """Убирает подписи атлетов дня на клипы names (None - на все
+        клипы, которых нет на диске). Разметки скана не трогаются."""
+        import day_athletes as da
+        folder = getattr(self, 'output_folder', None)
+        if not folder or not os.path.exists(da.day_file(folder)):
+            return 0
+        with self._day_lock():
+            day = da.load_day(folder)
+            if names is None:
+                names = [n for n in day['attempts'] if not rm.is_cand_key(n)
+                         and not os.path.exists(os.path.join(folder, n))]
+            gone = [n for n in names if n in day['attempts']]
+            for n in gone:
+                del day['attempts'][n]
+            if gone:
+                da.save_day(folder, day)
+        return len(gone)

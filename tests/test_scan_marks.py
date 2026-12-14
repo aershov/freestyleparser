@@ -1,5 +1,5 @@
-"""Разметки и сегменты скана: номер разметки, дедуп кандидатов, candidates.yaml
-туда-обратно, «выбрать все» сегментов по фильтру. Методы ScanMarksMixin
+"""Разметки скана: номер разметки, дедуп кандидатов, candidates.yaml
+туда-обратно, нарезка отмеченных. Методы ScanMarksMixin
 вызываются на заглушке приложения без окна."""
 import os
 import sys
@@ -9,9 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import app as A
-import i18n
 import scan_marks as L
-from conftest import _Var
 
 
 class FakeMarksApp(L.ScanMarksMixin):
@@ -25,12 +23,9 @@ class FakeMarksApp(L.ScanMarksMixin):
         self.candidates = []
         self.candidate_vars = {}
         self._candidates_lock = threading.RLock()
-        self.athlete_segments = []
-        self.selected_segments = set()
         self.processing = True
         self._active_slowmo_factor = 1
         self.need_update_attempts = False
-        self.filter_var = _Var(i18n.tr('Все'))
         self.stills = []
         self.logs = []
 
@@ -113,27 +108,6 @@ def test_load_candidates_drops_missing_thumbs(marks):
     assert [c['num'] for c in marks.candidates] == [2]
 
 
-@pytest.mark.parametrize('filt, expected', [
-    ('Все', {'k1', 'k2', 'k3'}),
-    ('Неизвестно', {'k3'}),
-    ('На подтверждение', {'k2', 'k3'}),
-    ('Вася', {'k1'}),
-])
-def test_select_all_segments_by_filter(marks, filt, expected):
-    marks.update_cut_button_state = lambda: None
-    marks.athlete_segments = [
-        {'key': 'k1', 'athlete': 'Вася', 'confirmed': True},
-        {'key': 'k2', 'athlete': 'Петя'},
-        {'key': 'k3'},
-        {'key': 'k4', 'athlete': 'Вася', 'cut_as': '0001.mp4'},  # уже нарезан
-    ]
-    marks.filter_var = _Var(i18n.tr(filt) if filt != 'Вася' else filt)
-    marks._select_all_segments(True)
-    assert marks.selected_segments == expected
-    marks._select_all_segments(False)
-    assert marks.selected_segments == set()
-
-
 class _Btn:
     def __init__(self):
         self.cfg = {}
@@ -145,14 +119,14 @@ class _Btn:
         self.cfg.update(kw)
 
 
-def _segment(marks, key, src):
-    return {'key': key, 'file': os.path.basename(src), 'source': src,
-            'start': 2.0, 'end': 4.0, 'thumb_t': 3.0}
+def _cand(src):
+    return {'file': src, 'start': 2.0, 'end': 4.0, 'thumb_t': 3.0,
+            'status': 'pending', 'selected': True, 'num': 1}
 
 
-def test_cut_segments_use_full_source_path(marks, tmp_path, monkeypatch):
-    """Сегмент скана режется из полного пути 'source', а не из имени
-    файла 'file' (иначе ffmpeg получает голое имя и падает)."""
+def test_cut_selected_candidates(marks, tmp_path, monkeypatch):
+    """Отмеченная разметка режется из исходника, получает статус 'cut',
+    имя клипа уходит в ленту атлетов дня."""
     srcdir = tmp_path / 'card'
     srcdir.mkdir()
     src = str(srcdir / 'cam.MTS')
@@ -161,10 +135,7 @@ def test_cut_segments_use_full_source_path(marks, tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'splitter', SimpleNamespace(
         AttemptInfo=lambda src, start, end, number, *a, **k:
             SimpleNamespace(source_video=src, start=start, end=end, number=number)))
-    marks.athlete_segments = [_segment(marks, 'k1', src)]
-    marks.selected_segments = {'k1'}
-    marks._segment_profiles = {}
-    marks.athlete_mapping = {}
+    marks.candidates = [_cand(src)]
     marks.processing = True
     marks.cut_running = True
     marks.scan_running = False
@@ -174,23 +145,23 @@ def test_cut_segments_use_full_source_path(marks, tmp_path, monkeypatch):
     marks._next_attempt_number = lambda: 1
     marks._load_profile_store = lambda: {}
     marks._save_profile_store = lambda store: None
-    marks._save_segments = lambda: None
-    marks.refresh_auto_assignments = lambda store=None: None
-    marks.update_athlete_list = lambda: None
+    marks.attribution = SimpleNamespace(candidate_profile=lambda src, start: None)
+    ribbon = []
+    marks._ribbon_on_cut = lambda src, start, name: ribbon.append((src, start, name))
     marks._cut_attempt_now = lambda info: cut.append(info.source_video) or True
 
     marks.button_cut_selected = _Btn()
     marks.update_cut_button_state()
     assert marks.button_cut_selected.cfg['state'] == 'normal'
 
-    marks._cut_candidates_thread([], list(marks.athlete_segments))
+    marks._cut_candidates_thread(list(marks.candidates))
     assert cut == [src]
-    assert marks.athlete_segments[0]['cut_as'] == '0001.mp4'
+    assert marks.candidates[0]['status'] == 'cut'
+    assert ribbon == [(src, 2.0, '0001.mp4')]
 
 
 def test_cut_button_no_sources(marks):
-    marks.athlete_segments = [_segment(marks, 'k1', '/nowhere/cam.MTS')]
-    marks.selected_segments = {'k1'}
+    marks.candidates = [_cand('/nowhere/cam.MTS')]
     marks.button_cut_selected = _Btn()
     marks.update_cut_button_state()
     assert marks.button_cut_selected.cfg['state'] == 'disabled'

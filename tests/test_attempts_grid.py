@@ -14,12 +14,7 @@ class FakeGridApp(G.AttemptsGridMixin):
         self.output_folder = str(folder)
         self.processing = False
         self.selected_attempts = set()
-        self.selected_segments = set()
-        self.athlete_mapping = {}
-        self.attempt_assignments = {}
         self.attempt_ratings = {}
-        self.athlete_segments = []
-        self._segment_profiles = {}
         self.candidates = []
         self._candidates_lock = threading.RLock()
         self.sources = set()
@@ -40,8 +35,8 @@ class FakeGridApp(G.AttemptsGridMixin):
     def _save_profile_store(self, store):
         pass
 
-    def _save_assignments(self):
-        pass
+    def _prune_day_athletes(self, names=None):
+        self.pruned = list(names or [])
 
     def _clear_processing_state(self):
         self.cleared_state += 1
@@ -55,9 +50,6 @@ class FakeGridApp(G.AttemptsGridMixin):
     def _lock_run_buttons(self):
         pass
 
-    def save_athlete_mapping(self):
-        pass
-
     def save_ratings(self):
         pass
 
@@ -65,9 +57,6 @@ class FakeGridApp(G.AttemptsGridMixin):
         pass
 
     def update_attempt_thumbnails(self):
-        pass
-
-    def update_athlete_list(self):
         pass
 
 
@@ -134,15 +123,3 @@ def test_delete_counts_only_really_deleted(grid):
     assert os.path.exists(os.path.join(grid.output_folder, 'SRC.mp4'))
     assert grid.shown[-1] == ('Удалено:\nпопыток: 2\n\n'
                               'Пропущено (исходник или ошибка, см. лог): 1')
-
-
-def test_delete_only_segments_reports_segments(grid):
-    """Удалены только разметки - итог не «Удалено 0 попыток»."""
-    grid.athlete_segments = [{'key': 'k1'}, {'key': 'k2'}]
-    grid.selected_segments = {'k1'}
-    grid._segment_thumb_path = lambda seg: os.path.join(
-        grid.output_folder, f"seg_{seg['key']}.jpg")
-    grid._save_segments = grid._save_segment_profiles = lambda: None
-    grid.delete_selected_attempts()
-    assert grid.athlete_segments == [{'key': 'k2'}]
-    assert grid.shown[-1] == 'Удалено:\nразметок (с атлетами): 1'

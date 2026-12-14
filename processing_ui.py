@@ -554,8 +554,6 @@ class ProcessingBlocksMixin:
         и требование по диску (N = суммарный размер исходников)."""
         base = self._mode_label(code)
         gb = self._strategy_disk_gb()
-        if code == 'athletes':
-            return base + i18n.tr(" + без записи на диск")
         if code == 'manual':
             # нарезки нет - место нужно только под сохранённые попытки
             return base + i18n.tr(" + диск только под сохранённые попытки")

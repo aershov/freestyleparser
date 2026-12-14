@@ -30,7 +30,6 @@ from window_ui import WindowUiMixin
 from attempt_media import AttemptMediaMixin
 from app_settings import SettingsMixin
 from app_runtime import APP_VERSION, _acquire_single_instance_lock
-from athletes_ui import AthletesMixin
 from athletes_ribbon import AthletesRibbonMixin
 from athletes_tiles import AthletesTilesMixin
 # splitter тянет torch+ultralytics (~1-3с) - импортируем лениво в местах
@@ -48,8 +47,7 @@ logging.basicConfig(level=logging.INFO)
 class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin,
                          ScanMarksMixin, ProcessingRunMixin, DiagnosticsMixin,
                          WindowUiMixin, AttemptMediaMixin, SettingsMixin,
-                         AthletesMixin, AthletesRibbonMixin,
-                         AthletesTilesMixin):
+                         AthletesRibbonMixin, AthletesTilesMixin):
     APP_VERSION = APP_VERSION  # для DiagnosticsMixin.setup_logger
 
     def __init__(self, root):
@@ -103,16 +101,11 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         self._ratings_lock = threading.Lock()
         self.need_update_attempts = False
         self._thumb_model = None   # кеш YOLO для умных превью
-        self._embedder = None      # кеш OSNet-эмбеддера для профилей из клипов
-        # Атрибутика атлетов: маппинг/assignments/сегменты/банки/реестр -
-        # вынесена в athlete_attribution.py, здесь делегирующие свойства
+        # профили попыток/разметок (attempt_profiles.npz,
+        # candidate_profiles.npz) - athlete_attribution.py
         self.attribution = AthleteAttribution(self)
-        self.need_update_segments = False
         self.need_update_files = False
-        self.athlete_widgets = []
-        self.filter_var = tk.StringVar(value=i18n.tr("Все"))
         self.selected_attempts = set()  # Множество выбранных попыток
-        self.selected_segments = set()  # Выбранные сегменты скана (нарезка)
         self.attempt_checkboxes = {}  # Словарь для хранения чекбоксов попыток
         self.attempt_ratings = {}  # Словарь для хранения рейтингов попыток: {attempt: {'up': bool, 'down': bool}}
         self.active_rating_filters = set()  # Множество активных фильтров по рейтингу
@@ -183,9 +176,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
             if self.need_update_attempts:
                 self.update_attempt_thumbnails()
                 self.need_update_attempts = False
-            if self.need_update_segments:
-                self.need_update_segments = False
-                self.update_segments_panel()
             if self.need_update_files:
                 self.need_update_files = False
                 self._render_file_list()
@@ -198,10 +188,6 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
             self.log(i18n.tr("Ошибка обновления интерфейса: {err}", err=traceback.format_exc()),
                      logging.ERROR)
         self.root.after(1000, self.periodic_update)
-
-    # === Режим 'Попытки (атриб.)': сплиттер попыток + автоатрибуция ===
-    # Логика атрибутики - в athlete_attribution.AthleteAttribution;
-    # ниже - делегирующие свойства и обёртки с прежними именами (UI не меняется)
 
     def get_relative_path(self, path):
         """Преобразует абсолютный путь в относительный относительно output_folder"""
@@ -219,10 +205,9 @@ class FreestyleParserApp(DayFilesMixin, ProcessingBlocksMixin, AttemptsGridMixin
         return os.path.join(self.output_folder, path)
 
     def setup_ui(self):
-        """Окно целиком: раскладка панелей, переключатель языка, панель
-        «Атлеты / Скан», логи, оформление панелей, колесо мыши."""
+        """Окно целиком: раскладка панелей, переключатель языка, логи,
+        оформление панелей, колесо мыши."""
         self._build_main_layout()
-        self._build_athletes_panel()
         self._build_log_panel()
         self._decorate_panels()
 

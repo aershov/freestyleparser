@@ -436,9 +436,9 @@ def boat2_from_video(path, roi=None, model=None, start=None, end=None, rate=CLIP
     start..end исходника (разметка скана). -> вектор BOAT2_DIM;
     boat2_none() - атлет или его лодка не найдены; None - видео не
     открылось."""
-    import attempts_v2
     if not os.path.exists(path):
         return None
+    import attempts_v2
     if model is None:
         model = attempts_v2._get_model()
     r = _clip_profile(path, roi, model, None, rate, start, end)

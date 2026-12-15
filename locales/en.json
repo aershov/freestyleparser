@@ -468,5 +468,13 @@
   "≈ группа {pct:.0f}%": "≈ group {pct:.0f}%",
   "✓ это {name}": "✓ this is {name}",
   "✗ не он": "✗ not them",
-  "Клик - это тоже {name}: объединить с этой группой": "Click: this is also {name} - merge with that group"
+  "Клик - это тоже {name}: объединить с этой группой": "Click: this is also {name} - merge with that group",
+  "  {name}: исходника нет на диске - пропущен": "  {name}: source video not on disk - skipped",
+  "  досчитать цвет лодки (профиль старый): {n}": "  add boat colour (older profile): {n}",
+  "Досчитать цвет лодок ({n})": "Add boat colours ({n})",
+  "Ошибка расчёта цвета лодки: {err}": "Boat colour error: {err}",
+  "Разметки отсканированы до того, как приложение научилось\nразличать цвет лодки без воды. Досчитать его - атлеты на\nлодках разного цвета реже попадут в одну группу.\nВидео дня должно быть доступно; ~2 с на разметку.": "These marks were scanned before the app learned to tell\nthe boat colour apart from the water. Add it so athletes in\ndifferently coloured boats are less often grouped together.\nThe day's videos must be available; ~2 s per mark.",
+  "Цвет лодки посчитан за {sec:.0f}с: разметок {n}, с цветом {k}": "Boat colour done in {sec:.0f}s: marks {n}, with colour {k}",
+  "Цвет лодки: остановлено, {done} из {total}": "Boat colour: stopped, {done} of {total}",
+  "Цвет лодки: разметок {n}": "Boat colour: marks {n}"
 }

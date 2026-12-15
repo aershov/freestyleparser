@@ -239,3 +239,26 @@ def test_boat2_rule_only_for_groups():
     # похожесть для подсказок имён - без поправки
     S = ag.sim_matrix(red_blue, ['a', 'c'])
     assert S[0, 1] > 0.8
+
+
+def test_boat2_backfill_old_profiles(tmp_path):
+    """Старые профили track/v1 без цвета лодки: досчитывается только цвет
+    (vest не меняется); «цвета нет» запоминается и в группах не участвует."""
+    import athlete_groups as ag
+    import tiles_model as tm
+    import track_profile as tp
+    from athlete_attribution import AthleteAttribution
+    v = np.ones(DIM) / np.sqrt(DIM)
+    aa = AthleteAttribution(_App(tmp_path))
+    for s in (1.0, 2.0, 3.0):
+        aa.set_candidate_profile('/src/a.MTS', s, {'vest': v, 'boat': np.zeros(18),
+                                                   'version': 'track/v1'})
+    k1, k2 = aa.candidate_profile_key('/src/a.MTS', 1.0), aa.candidate_profile_key('/src/a.MTS', 2.0)
+    aa.set_candidate_boat2({k1: _b2(5), k2: tp.boat2_none()})
+    store = AthleteAttribution(_App(tmp_path)).load_candidate_profiles()
+    assert np.allclose(store[k1]['vest'], v) and tp.has_boat2(store[k1])
+    assert tp.has_boat2(store[k2]) and ag.boat2_color(store[k2]) is None
+    assert tm.needs_boat2(store, sorted(store), 'track/v1') == [
+        aa.candidate_profile_key('/src/a.MTS', 3.0)]
+    assert tm.needs_boat2({'x': {'vest': v}}, ['x', 'y'], 'track/v1') == []
+    assert tp.boat2_from_video(str(tmp_path / 'нет.mp4')) is None

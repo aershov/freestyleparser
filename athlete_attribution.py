@@ -128,15 +128,28 @@ class AthleteAttribution:
         with self._assignments_lock:
             store = self.load_candidate_profiles()
             store[self.candidate_profile_key(file, start)] = profile
-            names = list(store)
-            try:
-                np.savez(self.candidate_store_file(), names=np.array(names),
-                         vest=np.array([store[n]['vest'] for n in names]),
-                         boat=np.array([store[n]['boat'] for n in names]),
-                         profile_version=_versions_array(store, names),
-                         boat2=_boat2_array(store, names))
-            except Exception as e:
-                self._app.log(f"Ошибка сохранения профилей разметок: {e}", logging.ERROR)
+            self._save_candidate_store(store)
+
+    def set_candidate_boat2(self, updates):
+        """Досчитанный цвет лодки разметок: {ключ: boat2}. Остальное в
+        профилях не меняется."""
+        with self._assignments_lock:
+            store = self.load_candidate_profiles()
+            for k, b in updates.items():
+                if k in store:
+                    store[k]['boat2'] = b
+            self._save_candidate_store(store)
+
+    def _save_candidate_store(self, store):
+        names = list(store)
+        try:
+            np.savez(self.candidate_store_file(), names=np.array(names),
+                     vest=np.array([store[n]['vest'] for n in names]),
+                     boat=np.array([store[n]['boat'] for n in names]),
+                     profile_version=_versions_array(store, names),
+                     boat2=_boat2_array(store, names))
+        except Exception as e:
+            self._app.log(f"Ошибка сохранения профилей разметок: {e}", logging.ERROR)
 
     def candidate_profile(self, file, start):
         return self.load_candidate_profiles().get(self.candidate_profile_key(file, start))

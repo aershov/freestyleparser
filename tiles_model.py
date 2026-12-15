@@ -190,6 +190,15 @@ def needs_profile(profiles, names, version):
             if n not in profiles or profiles[n].get('version') != version]
 
 
+def needs_boat2(profiles, names, version):
+    """Попытки с профилем нужной версии, но без цвета лодки «без воды»
+    (профиль посчитан до boat2) - досчитать только цвет."""
+    import track_profile
+    return [n for n in names if n in profiles
+            and profiles[n].get('version') == version
+            and not track_profile.has_boat2(profiles[n])]
+
+
 def seed_samples(library, day_data, day_tag, profiles, names, version, canonical=None):
     """Образцы библиотеки из подтверждённых попыток дня с профилем нужной
     версии (source «день/клип»; повторный вызов не дублирует).

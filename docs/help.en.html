@@ -27,7 +27,7 @@
   <a href="help.html">🌐 Русский</a>
 </span></h1>
 <p>The program splits freestyle kayak recordings into individual attempts and
-recognizes which athlete performed each one. Everything you need is in the
+optionally labels who performed each one. Everything you need is in the
 left column: <b>Files</b> → <b>Region of interest</b> → <b>Processing
 settings</b>.</p>
 
@@ -38,9 +38,8 @@ settings</b>.</p>
 <a href="#roi">Region of interest</a> ·
 <a href="#params">Processing settings</a> ·
 <a href="#slowmo">Slow motion</a> ·
-<a href="#strategy">Strategies</a> ·
-<a href="#athletes">Athletes and banks</a> ·
-<a href="#scan">Scan</a> ·
+<a href="#strategy">Modes</a> ·
+<a href="#athletes">Athletes</a> ·
 <a href="#player">Video player</a> ·
 <a href="#hotkeys">Hotkeys</a> ·
 <a href="#logs">Logs</a> ·
@@ -58,9 +57,11 @@ settings</b>.</p>
       the polygon.</li>
   <li>If the camera recorded slow motion (96 fps on a Panasonic GH4) — enable
       <b>Slow motion</b> and pick the factor.</li>
-  <li>Pick a strategy and press <b>⏵ Process</b>.</li>
-  <li>After cutting, assign attempts to athletes on the <b>Athletes</b> tab —
-      from then on the program will recognize them automatically.</li>
+  <li>Pick a mode and press <b>⏵ Process</b>.</li>
+  <li>Optional: to have the program label who is riding, turn on
+      <b>Recognize athletes</b> and name the groups in the «Athletes of the
+      day» ribbon — from then on these athletes are recognized automatically
+      (see <a href="#athletes">Athletes</a>).</li>
 </ol>
 
 <h2 id="files">Files</h2>
@@ -164,13 +165,9 @@ typical 25–30 fps footage with fast entries into the feature bowl.</p>
       by the next scan (re-learned if the ROI or the zone changes). Who is on
       the spot and who is waiting in the eddy is decided by the
       <a href="#roi">entry zone</a>. Works in both modes.</td></tr>
-  <tr><td>OSNet samples/s per attempt</td><td>3</td><td>How many vest
-      embeddings per real second are taken inside an attempt for attribution.
-      More — better recognition, slower processing. 1–2 is enough in good
-      light.</td></tr>
   <tr><td>Search start to the left, s</td><td>3.5 s</td><td>How far to the
       left of a candidate the precise splitter searches for the true attempt
-      start (precise attribution / «Detect athletes»).</td></tr>
+      start.</td></tr>
 </table>
 <div class="tip">Start with the defaults. If attempts merge — increase
 «Pause between attempts»; if the program catches kayakers passing by —
@@ -193,15 +190,20 @@ Panasonic GH4 slow motion is baked into container timestamps and cannot be
 told from metadata — enable the checkbox manually. Interlaced 1080/50i footage
 is not slow motion and is automatically treated as normal speed.</p>
 
-<h2 id="strategy">Strategies</h2>
+<h2 id="strategy">Processing modes</h2>
+<p>The mode is chosen in the <b>Mode:</b> list above the «Process» button.</p>
 <table>
-  <tr><th>Save immediately</th><th>Detect athletes</th><th>Result</th></tr>
-  <tr><td>☑</td><td>☐</td><td>All detected attempts are cut (no attribution).</td></tr>
-  <tr><td>☐</td><td>☐</td><td>Preview candidates for manual selection.</td></tr>
-  <tr><td>☐</td><td>☑</td><td>Athlete scan: segments + attribution in the
-      originals, no cutting.</td></tr>
-  <tr><td>☑</td><td>☑</td><td>Full cycle: cutting + athlete assignment.</td></tr>
+  <tr><th>Mode</th><th>What it does</th></tr>
+  <tr><td>Attempt scanning (no saving)</td><td>A fast scan: attempts appear
+      as markups with previews, nothing is cut to disk. Uncheck the unwanted
+      ones (or check the athletes you need in the
+      <a href="#ribbon">«Athletes of the day» ribbon</a>) and press
+      <b>✂️ Cut</b>.</td></tr>
+  <tr><td>Attempt saving (needs disk space)</td><td>Cuts every detected
+      attempt into files right away. Slower and needs disk space.</td></tr>
 </table>
+<p>Athlete recognition is turned on separately with the «Recognize athletes»
+checkbox — see <a href="#athletes">Athletes</a>.</p>
 <p>Candidate scanning always uses keyframes (I-frames) only: minimal
 decoding, fast even from a flash drive. Frames are streamed to the neural
 network (ffmpeg → pipe, no intermediate files): the first sample is ready
@@ -218,39 +220,127 @@ files. Scan speed is also visible
 in the log heartbeat (file position and samples/s every 30 s) and in the ETA
 under the progress bar.</p>
 
-<h2 id="athletes">Athletes and banks</h2>
-<p>On the <b>Athletes</b> tab every cut attempt is a tile with a frame.
-Under the tile: the athlete selector (a colored chip) and a confirm button:</p>
-<ul>
-  <li><b>Orange chip</b> — automatic detection (with a confidence
-      percentage). Check it and press <b>✓NN%</b> to confirm.</li>
-  <li><b>Green chip</b> — confirmed manually.</li>
-  <li><b>Grey «— select —»</b> — athlete not determined; pick one from the
-      list or via «➕ New / search…» (with live suggestions; the 🔍 magnifier
-      searches by substring).</li>
-</ul>
-<p>Every confirmation adds the attempt profile to the athlete's <b>bank</b>.
-Bank layers (a closer layer overrides an athlete of the same name):</p>
-<ol>
-  <li><b>Base banks</b> — ship with the program (e.g. RussianCup2026,
-      collected at the Russian Cup), read-only.</li>
-  <li><b>Personal registry</b> — confirmations from all your days
-      (~/.FreestyleParser/athlete_registry.npz).</li>
-  <li><b>Day folder</b> — assignments in the current folder (mapping.yaml).</li>
-</ol>
-<p>Matching is <b>max over bank samples</b>: an athlete is recognized in a
-different jacket and a different season if at least one sample matches. A
-match requires both vest similarity (OSNet) and boat shape agreement.</p>
-<div class="tip">Delete a tile with the <b>🗑</b> button on the tile or in the
-player (press twice to protect from accidental deletion). To delete an empty
-athlete — <b>✕</b> next to their name on the «Athletes» tab.</div>
+<h2 id="athletes">Athletes</h2>
+<p>Athlete recognition is optional. Without it the program simply cuts
+attempts and you delete the unwanted ones by hand — the simplest path, and it
+stays the main one. If you need quick access to one person's attempts (a
+coach — a student's attempts, a kayaker — their own), turn on the
+<b>Recognize athletes</b> checkbox in «Processing settings» (it is always
+visible, below «Advanced»). The checkbox is remembered for each day.</p>
+<div class="tip">The program remembers how an athlete with their boat looks
+(gear, boat colors) and keeps it <b>only on this computer</b>. Nothing is
+sent to the internet. You can «Forget» an athlete at any time — see
+<a href="#library">Athlete library</a>.</div>
 
-<h2 id="scan">Scan</h2>
-<p>The <b>Scan</b> tab (in the «Athletes / Scan» panel) shows segments found
-in the originals without cutting: who entered the ROI, when, and who they are
-according to the bank. Useful for getting a picture of the day before full
-processing. The bank status shows how many athletes are available for
-recognition.</p>
+<h3 id="ribbon">«Athletes of the day» ribbon</h3>
+<p>With the checkbox on, the scan remembers the athlete in every markup, and
+the <b>«Athletes of the day»</b> ribbon appears above the markup grid:
+markups are grouped by how similar the athlete looks, one card per person
+(as the program sees them). The ribbon is shown right after the scan, before
+cutting.</p>
+<ul>
+  <li><b>Preview</b> — a crop of the athlete. Hover for a large view and a
+      few more attempts of the group; double-click — video.</li>
+  <li><b>Bar under the preview</b>: the green part is the share of attempts
+      that confidently match the group, the orange part — doubtful ones.</li>
+  <li><b>Label</b> and the attempt count <b>×N</b>:
+    <ul>
+      <li><b style="color:#1b5e20">Name</b> (bold green) — confirmed by you;</li>
+      <li>Name (regular) — recognized from the library, please check;</li>
+      <li><i style="color:#888">Name?</i> — a hint: looks similar, but the
+          program is not sure;</li>
+      <li><span style="color:#888">Athlete N</span> — a new person with no name.</li>
+    </ul></li>
+  <li><b>«maybe Name»</b> — a weak hint for an unnamed group.</li>
+  <li><b>«≈ Name · NN%»</b> — the most similar other group. If that group
+      already has a name, clicking this line merges the groups (the program
+      split one person into two cards).</li>
+  <li>The card's <b>checkbox</b> marks all markups of the group for
+      <b>✂️ Cut</b>. «Select all» / «Clear all» and the «Selected N of M»
+      counter are above the ribbon. This way you can save only the attempts
+      of the people you need.</li>
+  <li><b>«▾ Others (N)»</b> — single markups without a confident name: short
+      or unclear attempts that did not form a group.</li>
+</ul>
+<p><b>Naming a group.</b> Clicking the label opens the name menu: first the
+most similar athletes from the library with a similarity percentage, «Same
+as group "Name"», then «All athletes» and «New athlete…». Choosing a name
+is a confirmation: every attempt of the group gets the name, their samples
+go into the library, and on the following days this athlete is recognized
+automatically. After a confirmation the other groups of the day are
+recalculated. «Reset» in the menu of a confirmed group removes the name and
+the group's samples from the library.</p>
+
+<h3 id="ribbon-filter">Checking a group: the card as a filter</h3>
+<p>Clicking a card's preview leaves only that group's markups in the grid,
+doubtful ones first («Filter: Name» and a «← All markups» button appear
+above the ribbon; clicking the preview again removes the filter). Under each
+tile:</p>
+<ul>
+  <li><b>«≈ group NN%»</b> — how similar the attempt is to the rest of the
+      group: green — confident, orange — doubtful, worth a look;</li>
+  <li><b>«✓ this is Name»</b> — confirm this single attempt (when the group
+      has a name that is not confirmed yet);</li>
+  <li><b>«✗ not them»</b> — remove the attempt from the group: its
+      confirmation and sample are removed, the attempt becomes a separate
+      card and no longer joins this group.</li>
+</ul>
+
+<h3 id="two-people">«Looks like two people»</h3>
+<p>The program protects the library from someone else's samples. If a named
+group contains attempts that don't look like the rest, the card shows
+<b>«⚠ looks like two people: N»</b>, and the markup or clip tile shows ⚠
+before the name (hover for details: how different the attempt is and whom it
+resembles). Clicking the warning opens a window with previews of the suspect
+attempts; <b>«Separate»</b> takes them out of the group.</p>
+<p>The same check runs when you confirm a name: if, together with the
+athlete's attempts already confirmed that day, someone dissimilar shows up,
+the «Looks like two people» window offers:</p>
+<ul>
+  <li><b>Confirm anyway</b> — all attempts get the name, but the suspect ones
+      are not added as samples;</li>
+  <li><b>Confirm without them</b> — only the rest get the name;</li>
+  <li><b>Cancel</b>.</li>
+</ul>
+
+<h3 id="athlete-tiles">Athletes on cut attempts</h3>
+<p>Under a cut attempt's tile there is an athlete label in the same styles as
+on the cards («+» — no athlete). Click it for the name menu; if several tiles
+are selected, the name goes to all of them. «Remove» clears the label. The
+player has the same thing — the <b>👤 Name</b> label under the video.</p>
+<p>Above the attempt grid there is a filter row:</p>
+<ul>
+  <li><b>All</b>, <b>No athlete</b>, <b>To review</b> (labeled by the program
+      but not confirmed yet) and a button for every name of the day — quick
+      access to one person's attempts;</li>
+  <li><b>Detect athletes</b> — for a day that is already cut (for example,
+      cut without the checkbox): remember the athlete in every clip and label
+      the attempts from the library. Confirmed labels are not changed;</li>
+  <li><b>Day groups</b> — the same cards as in the ribbon, but for cut
+      clips: name a whole group with one click;</li>
+  <li><b>«New people: N groups — name them»</b> — only the unnamed
+      groups;</li>
+  <li><b>Athletes…</b> — the athlete library window.</li>
+</ul>
+
+<h3 id="library">Athlete library</h3>
+<p>The <b>Athletes…</b> button opens the list of all athletes on this
+computer: name, the «This is me» mark, the number of samples and when the
+athlete was last seen. Actions:</p>
+<ul>
+  <li><b>Rename</b> — labels in older days update by themselves: an athlete
+      is stored under an internal id, the name is for display only (identical
+      names are fine too);</li>
+  <li><b>Merge</b> — select two athletes if they are the same person;</li>
+  <li><b>This is me</b> — mark yourself;</li>
+  <li><b>Forget</b> — delete the athlete and all their samples from the
+      computer (the program asks whether to remove their labels in the
+      current day).</li>
+</ul>
+<p>The library lives in <b>~/.FreestyleParser/athletes/</b>:
+<code>index.yaml</code> (the list of athletes) plus one sample file per
+athlete. A day's labels are in <code>athletes.yaml</code> in the day
+folder.</p>
 
 <h2 id="player">Video player</h2>
 <p>Double-click a tile to open the built-in player:</p>
@@ -261,8 +351,8 @@ recognition.</p>
       automatically in the same window. It also works for candidates
       (viewing from the source): when an attempt ends, the next candidate
       opens; Shift+arrows browse them manually.</li>
-  <li>Athlete selector — the same chip as on the tile; choosing/confirming
-      updates the tile immediately.</li>
+  <li><b>👤 Name</b> — the attempt's athlete (with «Recognize athletes» on):
+      click to confirm or change it, the tile updates immediately.</li>
   <li><b>🗑 Delete</b> — two-phase: the first click colors the button, the
       second deletes the clip (with the screenshot and all assignments).</li>
 </ul>
@@ -293,13 +383,17 @@ to the window size automatically.</p>
 <h3>The program doesn't find attempts</h3>
 <p>Check the ROI (the zone must cover the whole wave with the feature bowl)
 and the «Pause between attempts» / «Min. attempt duration» / «Min. detection
-strength» parameters. Try the «preview candidates» strategy (both checkboxes
-off) — it shows what the program sees at all — and lower the «Scan step» for
+strength» parameters. Try the «Attempt scanning (no saving)» mode — it
+shows what the program sees at all — and lower the «Scan step» for
 denser sampling.</p>
 <h3>An athlete is recognized incorrectly</h3>
-<p>Confirm the correct attempts — the day folder mapping overrides the base
-bank. If the athlete is new (not in the bank), they will appear as
-«— select —», and after 2–3 confirmations they will start being recognized.</p>
+<p>Click the label and choose the right name — a confirmation outranks hints
+and adds samples to the library. Remove someone else's attempt from a group
+with «✗ not them» (<a href="#ribbon-filter">checking a group</a>) or with
+«Separate» in the «<a href="#two-people">Looks like two people</a>» window.
+If one person is split into two cards, click «≈ Name · NN%» under the card.
+A new athlete appears as «Athlete N»: name the group once, and on the
+following days they are recognized automatically.</p>
 <h3>A 96 fps video was treated as normal speed</h3>
 <p>GH4 slow motion is baked into the timestamps; metadata doesn't differ.
 Enable «Slow motion» with factor 1/4 manually.</p>
@@ -311,9 +405,11 @@ next to it — start from attempt #1 with overwrite: the resume point and the
 attempts journal are reset. In auto mode each attempt is cut in a background
 thread, so detection never waits for the disk.</p>
 <h3>Where is the data stored</h3>
-<p>Everything for a day lives in the day folder (clips, jpg, mapping.yaml,
-attempt_profiles.npz). The personal registry and base banks are in
-~/.FreestyleParser/. Base banks are never modified by the program.</p>
+<p>Everything for a day lives in the day folder: clips, jpg, settings
+(processing.yaml), athlete labels (athletes.yaml) and attempt appearance
+profiles (candidate_profiles.npz, attempt_profiles.npz). The athlete library
+is in ~/.FreestyleParser/athletes/, the app settings and the shared log are
+in ~/.FreestyleParser/.</p>
 
 </body>
 </html>

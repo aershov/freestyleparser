@@ -27,7 +27,8 @@ CODE_FILES = ["app.py", "utils.py", "splitter.py",
               "day_files.py", "processing_ui.py", "attempts_grid.py",
               "scan_marks.py", "processing_run.py", "diagnostics.py", "window_ui.py",
               "attempt_media.py", "app_settings.py",
-              "athletes_ribbon.py", "athletes_tiles.py", "athletes_window.py"]
+              "athletes_ribbon.py", "athletes_tiles.py", "athletes_window.py",
+              "athletes_review.py"]
 EN = os.path.join(ROOT, "locales", "en.json")
 RU = os.path.join(ROOT, "locales", "ru.json")
 

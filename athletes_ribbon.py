@@ -24,6 +24,7 @@ import tkinter as tk
 from tkinter import simpledialog
 
 import i18n
+import review_model as rv
 import ribbon_model as rm
 from window_ui import place_popup
 
@@ -65,18 +66,39 @@ class AthletesRibbonMixin:
         """Карточки ленты разметок: (основные, свёрнутые в «Остальные»).
         Заодно - карта «разметка -> карточка» для меток на плитках."""
         import day_athletes as da
+        folder = self.output_folder
+        lib = self._ribbon_library()
+        selected = {k for k, c in pending.items() if c.get('selected')}
+        self._ribbon_selected_at_render = selected
+
+        def mtime(p):
+            try:
+                return os.path.getmtime(p)
+            except OSError:
+                return 0
+        # кэш: лента и счётчик «На проверку» считают карточки в одном обновлении
+        key = (folder, tuple(pending), frozenset(selected),
+               mtime(os.path.join(folder, 'candidate_profiles.npz')),
+               mtime(da.day_file(folder)),
+               mtime(os.path.join(lib.root, 'index.yaml')) if hasattr(lib, 'root') else 0,
+               len(lib.athletes()))
+        cache = getattr(self, '_ribbon_cards_cache', None)
+        if cache and cache[0] == key:
+            main, rest = cache[1]
+            self._ribbon_by_id = {c['id']: c for c in main + rest}
+            return main, rest
         profiles = self.attribution.load_candidate_profiles()
         if not any(k in profiles for k in pending):
             return [], []
-        lib = self._ribbon_library()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
-        day = da.load_day(self.output_folder)
-        selected = {k for k, c in pending.items() if c.get('selected')}
-        self._ribbon_selected_at_render = selected
+        day = da.load_day(folder)
         cards = rm.build_cards(list(pending), profiles, day['attempts'],
                                lib.matching_banks(), names, selected=selected,
-                               separate=day.get('separate'))
-        return self._ribbon_present(cards, profiles, 'cands')
+                               separate=day.get(rv.SEPARATE))
+        main, rest = self._ribbon_present(cards, profiles, 'cands')
+        rv.drop_ok_outliers(main + rest, day.get(rv.OUTLIERS_OK))
+        self._ribbon_cards_cache = (key, (main, rest))
+        return main, rest
 
     def _ribbon_present(self, cards, profiles, src):
         """Подача карточек: одиночки - в «Остальные», ближайшая группа,
@@ -90,6 +112,69 @@ class AthletesRibbonMixin:
             c['src'] = src
         self._ribbon_by_id = {c['id']: c for c in main + rest}
         return main, rest
+
+    def _ribbon_boat2_todo(self, pending):
+        """Разметки с профилем текущей версии, но без цвета лодки «без воды»
+        (скан до boat2) -> [(ключ, кандидат)]."""
+        import track_profile
+        profiles = self.attribution.load_candidate_profiles()
+        return [(k, c) for k, c in pending.items() if k in profiles
+                and profiles[k].get('version') == track_profile.PROFILE_VERSION
+                and not track_profile.has_boat2(profiles[k])]
+
+    def start_ribbon_boat2(self):
+        if self.processing:
+            return
+        todo = self._ribbon_boat2_todo(self._ribbon_pending())
+        if not todo:
+            return
+        self.processing = True
+        self._progress_percent = 0.0
+        self._lock_run_buttons()
+        self._start_worker(lambda: self._ribbon_boat2_worker(todo))
+
+    def _ribbon_boat2_worker(self, todo):
+        import time
+
+        import track_profile
+        t0 = time.time()
+        done = {}
+        missing = set()
+        try:
+            self.log(i18n.tr("Цвет лодки: разметок {n}", n=len(todo)))
+            model = None
+            for i, (key, c) in enumerate(todo):
+                if not self.processing:
+                    self.log(i18n.tr("Цвет лодки: остановлено, {done} из {total}",
+                                     done=i, total=len(todo)), logging.WARNING)
+                    break
+                self._progress_percent = 100.0 * i / len(todo)
+                src = str(c['file'])
+                if not os.path.exists(src):
+                    if src not in missing:
+                        missing.add(src)
+                        self.log(i18n.tr("  {name}: исходника нет на диске - пропущен",
+                                         name=src), logging.WARNING)
+                    continue
+                if model is None:
+                    import attempts_v2
+                    model = attempts_v2._get_model()
+                b = track_profile.boat2_from_video(src, self.roi, model,
+                                                   float(c['start']), float(c['end']))
+                if b is not None:
+                    done[key] = b
+                if i % 20 == 19:
+                    self.attribution.set_candidate_boat2(done)
+            self.attribution.set_candidate_boat2(done)
+            colored = sum(1 for b in done.values() if b[:-1].sum() > 0)
+            self.log(i18n.tr("Цвет лодки посчитан за {sec:.0f}с: разметок {n}, "
+                             "с цветом {k}", sec=time.time() - t0, n=len(done), k=colored))
+        except Exception as e:
+            self.log(i18n.tr("Ошибка расчёта цвета лодки: {err}", err=e), logging.ERROR)
+        finally:
+            self.processing = False
+            self.need_update_attempts = True
+            self.post_ui(lambda: self._after_worker_ui(False))
 
     def _ribbon_day_tag(self):
         return os.path.basename(os.path.normpath(self.output_folder))
@@ -134,6 +219,16 @@ class AthletesRibbonMixin:
                       command=lambda v=value: self._ribbon_select_all(v)).pack(side=tk.LEFT, padx=2)
         self._ribbon_count_label = tk.Label(head, fg="#555555")
         self._ribbon_count_label.pack(side=tk.LEFT, padx=10)
+        colour = self._ribbon_boat2_todo(pending)
+        if colour and not self.processing:
+            btn = tk.Button(head, text=i18n.tr("Досчитать цвет лодок ({n})", n=len(colour)),
+                            bd=1, command=self.start_ribbon_boat2)
+            btn.pack(side=tk.LEFT, padx=2)
+            self._attach_tooltip(btn, i18n.tr(
+                "Разметки отсканированы до того, как приложение научилось\n"
+                "различать цвет лодки без воды. Досчитать его - атлеты на\n"
+                "лодках разного цвета реже попадут в одну группу.\n"
+                "Видео дня должно быть доступно; ~2 с на разметку."))
         fcard = self.ribbon_filter_card()
         if fcard is not None:
             tk.Label(head, text=i18n.tr("Фильтр: {name}", name=self._ribbon_label_style(fcard)[0]),
@@ -632,8 +727,10 @@ class AthletesRibbonMixin:
         if day is None:
             day = self._load_day_athletes()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
-        cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names)
+        cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names,
+                              separate=day.get(rv.SEPARATE))
         rm.card_outliers(cards, profiles)
+        rv.drop_ok_outliers(cards, day.get(rv.OUTLIERS_OK))
         for c in cards:
             c['src'] = 'clips'
         self._clip_cards_cache = (key, cards)
@@ -651,8 +748,12 @@ class AthletesRibbonMixin:
         self.update_attempt_thumbnails()
 
     def _render_clips_view(self, max_cols):
-        """Карточки групп клипов в панели попыток (вместо сетки)."""
+        """Карточки групп клипов в панели попыток (вместо сетки); режим
+        'review' - «На проверку» по группам (athletes_review.py)."""
         mode = getattr(self, '_clips_view', None)
+        if mode == 'review':
+            self._render_review_view(max_cols)
+            return
         frame = self.attempts_scrollable_frame
         head = tk.Frame(frame)
         head.grid(row=0, column=0, columnspan=max_cols, sticky='w', padx=5, pady=(6, 2))

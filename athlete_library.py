@@ -5,11 +5,14 @@
 (ошибки - исключения с полями, текст для пользователя формирует UI).
 
 Раскладка в <app_folder>/athletes/:
-    index.yaml        {schema: 1,
+    index.yaml        {schema: 1, library_id (uuid этого компьютера),
                        athletes: {<uuid>: {name, created, last_seen, is_me,
                                            same_as: [{bank, id}], consent?}},
                        banks: [{id, name, author, version, feature_version,
                                 path, priority}],
+                       exports: [{bank_id, name, author, version, kind,
+                                  ids, date}] - выпущенные банки (новая
+                                  версия того же банка = тот же bank_id),
                        migrations: {registry: {...}}}
     <uuid>.npz        образцы атлета: vest (N, 1664), boat (N, 18),
                       quality (N), feature_version (N), created (N),
@@ -21,12 +24,23 @@
 одинаковые имена не ломают привязки). Образцы банков не вливаются
 в личных атлетов: связь «это тот же человек» - same_as.
 
-Формат банка (.npz, один файл):
-    meta         json-строка: {bank_id, name, author, version,
-                 feature_version, created,
-                 athletes: [{id, name, consent: null | {by, date, method}}]}
+Формат банка (.npz, один файл; schema 2, читается и schema 1):
+    meta         json-строка: {schema, bank_id, name, author, version,
+                 kind ('bank' | 'profile' - «Мой профиль», один атлет),
+                 feature_version, profile_version, created,
+                 athletes: [{id, name,
+                             consent: null | {by, date, method, ...},
+                             same_as: [{bank, id}]}]}
     vest, boat, quality   образцы (строки)
     athlete      индекс атлета в meta.athletes для каждого образца
+    feature_version   версия признаков (модели) каждого образца
+    origin       откуда образец: library_id компьютера, где он снят
+                 (банки schema 1 - bank_id); при пересылке чужого атлета
+                 дальше источник сохраняется
+Атлет банка - UUID (у личного атлета - его uuid в библиотеке автора),
+имя только для показа. Порядок сравнения: подписи дня -> личная
+библиотека -> банки по priority; атлет банка, уже представленный выше
+(тот же id или связь same_as), отдельно не идёт.
 Банк читается без allow_pickle (файл может прийти от другого человека).
 """
 
@@ -46,6 +60,9 @@ HSV_DIM = 1152          # первые HSV_DIM - гистограмма, дал�
 BOAT_DIM = 18           # hue-бины лодки
 MAX_SAMPLES = 20        # образцов на атлета (лучшие по quality)
 SCHEMA = 1
+BANK_SCHEMA = 2
+PROFILE_VERSION = 'track/v1'   # профили попыток, из которых образцы (athlete_groups)
+BANK_KINDS = ('bank', 'profile')
 LOCAL_SOURCE = 'local'
 
 
@@ -141,6 +158,7 @@ class AthleteLibrary:
         idx['athletes'] = idx.get('athletes') or {}
         idx['banks'] = idx.get('banks') or []
         idx['migrations'] = idx.get('migrations') or {}
+        idx['exports'] = idx.get('exports') or []
         # объединённые атлеты: {старый uuid: uuid, в которого влит} -
         # привязки дней на старый uuid продолжают работать (canonical)
         idx['aliases'] = idx.get('aliases') or {}
@@ -160,6 +178,15 @@ class AthleteLibrary:
         if a is None:
             raise UnknownAthleteError(athlete_id)
         return a
+
+    @property
+    def library_id(self):
+        """uuid этой библиотеки (источник её образцов в банках)."""
+        lid = self.index.get('library_id')
+        if not lid:
+            lid = self.index['library_id'] = str(uuid.uuid4())
+            self._save_index()
+        return lid
 
     # === Атлеты ===
 
@@ -356,51 +383,140 @@ class AthleteLibrary:
 
     # === Банки ===
 
-    def export_bank(self, ids, path, name, author, version=1, bank_id=None):
-        """Экспорт атлетов ids в один .npz банка. bank_id - чтобы выпустить
-        новую версию уже розданного банка (иначе новый uuid). -> bank_id."""
+    def exports(self):
+        """Выпущенные этой библиотекой банки (копии записей), свежие первыми."""
+        return [dict(e) for e in reversed(self.index['exports'])]
+
+    def _export_rows(self, ids):
+        """Атлеты для экспорта: локальный uuid или '<bank_id>:<id>' атлета
+        подключённого банка (переслать чужого дальше; его источник
+        сохраняется). -> [(запись meta, vest, boat, quality, fv, origin)]."""
+        rows = []
+        for key in ids:
+            key = str(key)
+            if ':' in key and key not in self.index['athletes']:
+                bank_id, bid = key.split(':', 1)
+                e = self._bank_entry(bank_id)
+                b = self._load_bank(e) if e else None
+                ma = None
+                for i, x in enumerate((b or {}).get('meta', {}).get('athletes', [])):
+                    if str(x.get('id')) == bid:
+                        ma = (i, x)
+                if ma is None:
+                    raise UnknownAthleteError(key)
+                sel = b['athlete'] == ma[0]
+                rec = {'id': bid, 'name': ma[1].get('name'),
+                       'consent': ma[1].get('consent'),
+                       'same_as': list(ma[1].get('same_as') or [])}
+                rows.append((rec, b['vest'][sel], b['boat'][sel], b['quality'][sel],
+                             b['feature_version'][sel], b['origin'][sel]))
+                continue
+            a = self._athlete(key)
+            s = self._load_samples(key)
+            ok = s['feature_version'] == FEATURE_VERSION
+            rec = {'id': key, 'name': a['name'], 'consent': a.get('consent'),
+                   'same_as': [dict(r) for r in a['same_as']]}
+            n = int(ok.sum())
+            rows.append((rec, s['vest'][ok], s['boat'][ok], s['quality'][ok],
+                         s['feature_version'][ok],
+                         np.array([self.library_id] * n, dtype=str)))
+        return rows
+
+    def export_bank(self, ids, path, name, author, version=None, bank_id=None,
+                    kind='bank'):
+        """Экспорт атлетов ids (uuid или '<bank_id>:<id>') в один .npz банка.
+        bank_id - выпустить новую версию уже розданного банка (version по
+        умолчанию - прошлая +1), иначе новый uuid и версия 1. kind
+        'profile' - «Мой профиль» (один атлет). Выпуск запоминается в
+        index.yaml['exports']. -> bank_id."""
+        if kind not in BANK_KINDS:
+            raise ValueError(f'bank kind {kind!r}')
+        if kind == 'profile' and len(ids) != 1:
+            raise ValueError('profile bank holds exactly one athlete')
+        prev = [e for e in self.index['exports'] if e.get('bank_id') == bank_id] \
+            if bank_id else []
+        if version is None:
+            version = (max(_version_key(e.get('version', 0))[0] for e in prev) + 1
+                       if prev else 1)
         bank_id = bank_id or str(uuid.uuid4())
-        athletes, vests, boats, quals, idx = [], [], [], [], []
-        for i, aid in enumerate(ids):
-            a = self._athlete(aid)
-            athletes.append({'id': aid, 'name': a['name'],
-                             'consent': a.get('consent')})
-            s = self.samples(aid)
-            for v, b, q in zip(s['vest'], s['boat'], s['quality']):
-                vests.append(v)
-                boats.append(b)
-                quals.append(q)
-                idx.append(i)
-        meta = {'bank_id': bank_id, 'name': name, 'author': author,
-                'version': version, 'feature_version': FEATURE_VERSION,
+        athletes, cols = [], {k: [] for k in ('vest', 'boat', 'quality', 'athlete',
+                                               'feature_version', 'origin')}
+        for i, (rec, v, b, q, fv, org) in enumerate(self._export_rows(ids)):
+            athletes.append(rec)
+            cols['vest'] += list(v)
+            cols['boat'] += list(b)
+            cols['quality'] += list(q)
+            cols['feature_version'] += [str(x) for x in fv]
+            cols['origin'] += [str(x) for x in org]
+            cols['athlete'] += [i] * len(q)
+        meta = {'schema': BANK_SCHEMA, 'bank_id': bank_id, 'name': name,
+                'author': author, 'version': version, 'kind': kind,
+                'feature_version': FEATURE_VERSION,
+                'profile_version': PROFILE_VERSION,
                 'created': _now(), 'athletes': athletes}
         arrays = {
             'meta': np.array(json.dumps(meta, ensure_ascii=False)),
-            'vest': np.array(vests, dtype=float).reshape(-1, VEST_DIM),
-            'boat': np.array(boats, dtype=float).reshape(-1, BOAT_DIM),
-            'quality': np.array(quals, dtype=float),
-            'athlete': np.array(idx, dtype=np.int32)}
+            'vest': np.array(cols['vest'], dtype=float).reshape(-1, VEST_DIM),
+            'boat': np.array(cols['boat'], dtype=float).reshape(-1, BOAT_DIM),
+            'quality': np.array(cols['quality'], dtype=float),
+            'athlete': np.array(cols['athlete'], dtype=np.int32),
+            'feature_version': np.array(cols['feature_version'], dtype=str),
+            'origin': np.array(cols['origin'], dtype=str)}
         _atomic_write(path, lambda fh: np.savez(fh, **arrays))
+        self.index['exports'].append({
+            'bank_id': bank_id, 'name': name, 'author': author, 'version': version,
+            'kind': kind, 'ids': [str(x) for x in ids], 'date': meta['created']})
+        self._save_index()
         return bank_id
 
     @staticmethod
     def read_bank(path):
         """Читает и проверяет файл банка -> {'meta', 'vest', 'boat',
-        'quality', 'athlete'}. BankFormatError при любой несостыковке."""
+        'quality', 'athlete', 'feature_version', 'origin'}. Банк schema 1
+        (без версии и источника у образцов) получает их из meta / bank_id.
+        BankFormatError при любой несостыковке."""
         try:
             with np.load(path, allow_pickle=False) as d:
                 meta = json.loads(str(d['meta']))
                 b = {'meta': meta, 'vest': d['vest'], 'boat': d['boat'],
                      'quality': d['quality'], 'athlete': d['athlete']}
+                for k in ('feature_version', 'origin'):
+                    b[k] = d[k].astype(str) if k in d.files else None
         except Exception as e:
             raise BankFormatError(f'{path}: {e}') from e
+        if not isinstance(meta, dict) or not meta.get('bank_id') \
+                or not isinstance(meta.get('athletes') or [], list) \
+                or any(not isinstance(a, dict) or not a.get('id')
+                       for a in meta.get('athletes') or []):
+            raise BankFormatError(f'{path}: bad bank meta')
+        meta['bank_id'] = str(meta['bank_id'])
+        meta['athletes'] = meta.get('athletes') or []
+        meta.setdefault('kind', 'bank')
         n = len(b['athlete'])
-        na = len(meta.get('athletes') or [])
-        if (not meta.get('bank_id') or b['vest'].shape != (n, VEST_DIM)
-                or b['boat'].shape != (n, BOAT_DIM) or b['quality'].shape != (n,)
+        if b['feature_version'] is None:
+            b['feature_version'] = np.array([str(meta.get('feature_version') or '')] * n,
+                                            dtype=str)
+        if b['origin'] is None:
+            b['origin'] = np.array([meta['bank_id']] * n, dtype=str)
+        na = len(meta['athletes'])
+        if (b['vest'].shape != (n, VEST_DIM) or b['boat'].shape != (n, BOAT_DIM)
+                or b['quality'].shape != (n,) or b['feature_version'].shape != (n,)
+                or b['origin'].shape != (n,)
                 or (n and (b['athlete'].min() < 0 or b['athlete'].max() >= na))):
             raise BankFormatError(f'{path}: inconsistent bank arrays')
         return b
+
+    @staticmethod
+    def bank_summary(bank):
+        """Сводка банка для окна импорта: {name, author, version, kind,
+        athletes, samples, compatible (образцов текущей версии модели),
+        with_consent}."""
+        meta = bank['meta']
+        return {'name': meta.get('name') or '', 'author': meta.get('author') or '',
+                'version': meta.get('version'), 'kind': meta.get('kind', 'bank'),
+                'athletes': len(meta['athletes']), 'samples': len(bank['athlete']),
+                'compatible': int((bank['feature_version'] == FEATURE_VERSION).sum()),
+                'with_consent': sum(1 for a in meta['athletes'] if a.get('consent'))}
 
     def banks(self):
         """Подключённые банки (копии записей index.yaml) по priority."""
@@ -434,6 +550,7 @@ class AthleteLibrary:
         entry = {'id': bank_id, 'name': meta.get('name'),
                  'author': meta.get('author'), 'version': meta.get('version'),
                  'feature_version': meta.get('feature_version'),
+                 'kind': meta.get('kind', 'bank'),
                  'path': rel.replace(os.sep, '/')}
         if old is not None:
             entry['priority'] = old.get('priority', 0)
@@ -468,6 +585,20 @@ class AthleteLibrary:
         e['priority'] = priority
         self._save_index()
 
+    def move_bank(self, bank_id, delta):
+        """Сдвигает банк в порядке сравнения на delta (-1 - выше).
+        Приоритеты перенумеровываются 1..N. -> новая позиция или None."""
+        order = [b['id'] for b in self.banks()]
+        if bank_id not in order:
+            return None
+        i = order.index(bank_id)
+        j = max(0, min(len(order) - 1, i + delta))
+        order.insert(j, order.pop(i))
+        for pos, bid in enumerate(order, start=1):
+            self._bank_entry(bid)['priority'] = pos
+        self._save_index()
+        return j
+
     def _load_bank(self, entry):
         bid = entry['id']
         if bid not in self._bank_cache:
@@ -478,16 +609,42 @@ class AthleteLibrary:
                 self._bank_cache[bid] = None
         return self._bank_cache[bid]
 
-    def _bank_athlete_samples(self, bank):
-        """{athlete_id: (name, [vest], [boat])} совместимой версии."""
+    @staticmethod
+    def _bank_athlete_samples(bank):
+        """{athlete_id: (name, [vest], [boat], [same_as id])} - образцы
+        текущей версии модели (остальные пропускаются)."""
         meta = bank['meta']
+        ok = bank['feature_version'] == FEATURE_VERSION
         out = {}
-        if meta.get('feature_version') != FEATURE_VERSION:
-            return out
         for i, a in enumerate(meta['athletes']):
-            sel = bank['athlete'] == i
+            sel = (bank['athlete'] == i) & ok
+            refs = [str(r.get('id')) for r in a.get('same_as') or []
+                    if isinstance(r, dict) and r.get('id')]
             out[str(a['id'])] = (a.get('name'), list(bank['vest'][sel]),
-                                 list(bank['boat'][sel]))
+                                 list(bank['boat'][sel]), refs)
+        return out
+
+    def bank_athletes(self, bank_id):
+        """Атлеты подключённого банка для окна: [{id, key ('<bank>:<id>'),
+        name, samples (текущей версии), consent, linked (uuid локального
+        атлета со связью same_as или с тем же id) }]. [] - банк не
+        читается."""
+        e = self._bank_entry(bank_id)
+        b = self._load_bank(e) if e else None
+        if b is None:
+            return []
+        links = {}
+        for aid, a in self.index['athletes'].items():
+            for ref in a['same_as']:
+                if ref.get('bank') == bank_id:
+                    links.setdefault(str(ref.get('id')), aid)
+        out = []
+        for bid, (name, vests, _, _) in self._bank_athlete_samples(b).items():
+            consent = next((a.get('consent') for a in b['meta']['athletes']
+                            if str(a['id']) == bid), None)
+            linked = links.get(bid) or (bid if bid in self.index['athletes'] else None)
+            out.append({'id': bid, 'key': f'{bank_id}:{bid}', 'name': name or '',
+                        'samples': len(vests), 'consent': consent, 'linked': linked})
         return out
 
     # === Сопоставление ===
@@ -498,8 +655,10 @@ class AthleteLibrary:
         key - uuid локального атлета или '<bank_id>:<athlete_id>'.
         Приоритет: личная библиотека > банки по priority (меньше - выше):
         атлет банка, уже связанный same_as с локальным или встречающийся
-        в банке выше по приоритету (или совпадающий по id с локальным),
-        отдельно не добавляется."""
+        в банке выше по приоритету (или совпадающий по id с локальным,
+        или связанный у автора банка same_as с уже взятым), отдельно не
+        добавляется. Подписи дня (athletes.yaml) - выше всего этого, их
+        учитывают лента и плитки."""
         if self._matching_cache is not None:
             return self._matching_cache
         banks = [(e, self._load_bank(e)) for e in self.banks()]
@@ -512,7 +671,7 @@ class AthleteLibrary:
             vests, boats = list(s['vest']), list(s['boat'])
             for ref in a['same_as']:
                 linked = bank_samples.get(ref.get('bank'), {}).get(ref.get('id'))
-                taken.add(ref.get('id'))
+                taken.add(str(ref.get('id')))
                 if linked:
                     vests += linked[1]
                     boats += linked[2]
@@ -521,10 +680,12 @@ class AthleteLibrary:
             out[aid] = dict(_norm_samples(vests, boats), name=a['name'],
                             source=LOCAL_SOURCE)
         for e, _ in banks:
-            for bid, (name, vests, boats) in bank_samples.get(e['id'], {}).items():
-                if bid in taken or not vests:
+            for bid, (name, vests, boats, refs) in bank_samples.get(e['id'], {}).items():
+                # тот же человек уже выше: тот же id или связь same_as автора
+                if bid in taken or taken.intersection(refs) or not vests:
                     continue
                 taken.add(bid)
+                taken.update(refs)
                 out[f"{e['id']}:{bid}"] = dict(_norm_samples(vests, boats),
                                                name=name, source=e['id'])
         self._matching_cache = out

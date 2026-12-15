@@ -16,6 +16,8 @@
 (select_main_track и разбор ROI - чистые функции).
 """
 
+import os
+
 import numpy as np
 
 import multi_athlete as ma
@@ -353,19 +355,23 @@ def prepare_sample(frame, roi, width=SAMPLE_WIDTH):
     return yolo_in, small, roi
 
 
-def _clip_profile(clip_path, roi, model, embedder, rate):
-    """Один проход по клипу -> результат TrackZoneProfiler или None."""
+def _clip_profile(clip_path, roi, model, embedder, rate, start=None, end=None):
+    """Один проход по клипу (или по отрезку start..end исходника) ->
+    результат TrackZoneProfiler или None."""
     import attempts_v2
-    from utils import open_capture
-    cap = open_capture(clip_path)
+    from utils import open_capture, open_capture_seekable
+    cap = open_capture(clip_path) if start is None else open_capture_seekable(clip_path)
     if not cap.isOpened():
         return None
     try:
         fps = cap.get(attempts_v2.cv2.CAP_PROP_FPS) or 30.0
         step = max(1, int(round(fps / rate)))
+        if start is not None:
+            cap.set(attempts_v2.cv2.CAP_PROP_POS_MSEC, float(start) * 1000.0)
+        last = None if end is None else int((float(end) - float(start or 0.0)) * fps)
         prof = None
         fi = 0
-        while True:
+        while last is None or fi <= last:
             if not cap.grab():
                 break
             if fi % step == 0:
@@ -408,3 +414,38 @@ def profile_from_clip_track(clip_path, roi=None, model=None, embedder=None,
     if r.get('boat2') is not None:
         out['boat2'] = r['boat2']
     return out
+
+
+def boat2_none():
+    """boat2 «считали - цвета лодки нет»: гистограмма нулевая (цвет не
+    участвует в группах), но в npz строка не нулевая - не пересчитывать."""
+    b = np.zeros(BOAT2_DIM)
+    b[-1] = 1e-6
+    return b
+
+
+def has_boat2(profile):
+    """Цвет лодки уже посчитан (в том числе «нет цвета»)."""
+    b = (profile or {}).get('boat2')
+    return b is not None and float(np.sum(b)) > 0
+
+
+def boat2_from_video(path, roi=None, model=None, start=None, end=None, rate=CLIP_RATE):
+    """Только цвет лодки «без воды» для старого профиля (без OSNet - в
+    ~2 раза быстрее полного профиля): клип целиком или отрезок
+    start..end исходника (разметка скана). -> вектор BOAT2_DIM;
+    boat2_none() - атлет или его лодка не найдены; None - видео не
+    открылось."""
+    if not os.path.exists(path):
+        return None
+    import attempts_v2
+    if model is None:
+        model = attempts_v2._get_model()
+    r = _clip_profile(path, roi, model, None, rate, start, end)
+    if (r is None or r.get('boat2') is None) and roi:
+        r2 = _clip_profile(path, None, model, None, rate, start, end)
+        if r2 is not None and r2.get('boat2') is not None:
+            r = r2
+    if r is None and start is None:
+        return None
+    return r['boat2'] if r is not None and r.get('boat2') is not None else boat2_none()

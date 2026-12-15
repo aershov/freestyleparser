@@ -95,7 +95,8 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
     cards.sort(key=lambda c: (-len(c['members']), str(c['name']).casefold()))
 
     sub = {k: profiles[k] for k in rest}
-    alone = [k for k in rest if k in set(separate or ())]
+    alone_set = set(separate or ())
+    alone = [k for k in rest if k in alone_set]
     groups = ag.group_attempts({k: p for k, p in sub.items() if k not in alone},
                                threshold, w_boat)
     groups += [{'members': [k], 'representative': k, 'cohesion': 1.0} for k in alone]
@@ -128,12 +129,14 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
         if outside:
             card['maybe'] = (outside, _bank_name(banks, names, outside))
         # две группы с одним автоматически узнанным именем - одна карточка
-        if level == ag.LEVEL_AUTO and athlete in by_auto:
+        # (отделённая пользователем попытка - всегда своя)
+        apart = g['members'][0] in alone_set
+        if level == ag.LEVEL_AUTO and athlete in by_auto and not apart:
             prev = by_auto[athlete]
             prev['members'] += card['members']
             prev['representative'] = _representative(profiles, prev['members'], w_boat)
             continue
-        if level == ag.LEVEL_AUTO:
+        if level == ag.LEVEL_AUTO and not apart:
             by_auto[athlete] = card
         group_cards.append(card)
     group_cards.sort(key=lambda c: (-len(c['members']), c['members'][0]))
@@ -276,24 +279,33 @@ def reset(day_data, members, library=None, day_tag=None):
 
 def transfer_cut(day_data, key, clip_name):
     """Разметка нарезана: привязка переезжает с ключа разметки на имя
-    клипа. -> True, если было что переносить."""
+    клипа (отделённая разметка остаётся отделённой, признанный выброс -
+    признанным). -> True, если было что переносить."""
+    moved = False
+    for lst in ('separate', 'outliers_ok'):
+        keys = day_data.get(lst) or []
+        if key in keys:
+            keys[keys.index(key)] = clip_name
+            moved = True
     a = day_data['attempts'].pop(key, None)
     if a is None:
-        return False
+        return moved
     day_data['attempts'][clip_name] = a
     return True
 
 
 # === Лента для нарезанных клипов дня ===
 
-def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOAT):
+def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOAT,
+               separate=None):
     """Карточки ленты для нарезанных клипов (attempt_profiles.npz; ключи -
     имена клипов). Как build_cards, но имя группе без подтверждённых
     ставится сплошным (auto), только если правило по группам дня
     (tiles_model.apply_suggestions) уже подписало так все её клипы;
-    иначе - не выше подсказки «Имя?». Состава (отметок) у клипов нет."""
+    иначе - не выше подсказки «Имя?». Состава (отметок) у клипов нет.
+    separate - отделённые клипы («Отделить»): каждый - своя карточка."""
     cards = build_cards(clips, profiles, day_attempts, banks, names,
-                        selected=None, w_boat=w_boat)
+                        selected=None, w_boat=w_boat, separate=separate)
     for c in cards:
         if c['level'] != ag.LEVEL_AUTO:
             continue

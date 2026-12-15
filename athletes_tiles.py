@@ -5,7 +5,8 @@
   подсказка auto (имя), hint («Имя?»), нет («+»); клик - меню имён,
   выбор = подтверждение + образец в библиотеку; при нескольких
   отмеченных плитках имя назначается всем отмеченным;
-- фильтры над сеткой: Все · Без атлета · На проверку · <Имя>;
+- фильтры над сеткой: Все · Без атлета · На проверку (по группам,
+  athletes_review.py) · <Имя>;
 - «Определить атлетов»: профили клипов по треку + подсказки;
 - «Атлеты…» - окно библиотеки (athletes_window.py);
 - при открытии дня - однократный перенос mapping.yaml/assignments.yaml.
@@ -108,7 +109,7 @@ class AthletesTilesMixin:
 
         chip(i18n.tr("Все ({n})", n=counts[tm.F_ALL]), (tm.F_ALL,))
         chip(i18n.tr("Без атлета ({n})", n=counts[tm.F_NONE]), (tm.F_NONE,))
-        chip(i18n.tr("На проверку ({n})", n=counts[tm.F_REVIEW]), (tm.F_REVIEW,))
+        self._review_chip(bar, counts[tm.F_REVIEW], cur == (tm.F_REVIEW,))
         for aid, n in sorted(counts['athletes'].items(),
                              key=lambda kv: (-kv[1], self._athlete_name(kv[0]).casefold())):
             chip(f"{self._athlete_name(aid)} ({n})", (tm.F_ATHLETE, aid))
@@ -139,6 +140,7 @@ class AthletesTilesMixin:
 
     def _set_athletes_filter(self, flt):
         self._athletes_filter = flt
+        self._clips_view = None   # из «Групп дня» / «На проверку» - к сетке
         self.update_attempt_thumbnails()
 
     def _filter_by_athletes(self, files):
@@ -327,10 +329,14 @@ class AthletesTilesMixin:
                 if not rm.is_cand_key(n):
                     self.log(i18n.tr("  {name}: клипа нет на диске - пропущен", name=n))
             todo = tm.needs_profile(store, clips, track_profile.PROFILE_VERSION)
+            colour = tm.needs_boat2(store, clips, track_profile.PROFILE_VERSION)
             self.log(i18n.tr("Определить атлетов: клипов {n}, считать профиль: {k}",
                              n=len(clips), k=len(todo)))
+            if colour:
+                self.log(i18n.tr("  досчитать цвет лодки (профиль старый): {n}",
+                                 n=len(colour)))
             model = embedder = None
-            if todo:
+            if todo or colour:
                 import attempts_v2
                 model = attempts_v2._get_model()
                 embedder = attempts_v2._get_embedder(attempts_v2.default_device())
@@ -355,6 +361,8 @@ class AthletesTilesMixin:
                 if i % 10 == 9 or i == len(todo) - 1:
                     self._save_profile_store(store)
             self._save_profile_store(store)
+            if self.processing:
+                self._backfill_boat2(store, colour, model)
             lib = self._ribbon_library()
             tag = self._ribbon_day_tag()
             with self._day_lock():
@@ -383,6 +391,26 @@ class AthletesTilesMixin:
             self.processing = False
             self.need_update_attempts = True
             self.post_ui(lambda: self._after_worker_ui(False))
+
+    def _backfill_boat2(self, store, names, model):
+        """Цвет лодки «без воды» для клипов со старым профилем (vest/boat
+        не меняются, образцы библиотеки тоже) - правило цвета в «Группах
+        дня» начинает работать и на уже обработанных днях."""
+        import track_profile
+        for i, name in enumerate(names):
+            if not self.processing:
+                self.log(i18n.tr("Цвет лодки: остановлено, {done} из {total}",
+                                 done=i, total=len(names)), logging.WARNING)
+                break
+            self._progress_percent = 90.0 * i / max(1, len(names))
+            b = track_profile.boat2_from_video(os.path.join(self.output_folder, name),
+                                               self.roi, model)
+            if b is not None:
+                store[name]['boat2'] = b
+            if i % 20 == 19:
+                self._save_profile_store(store)
+        if names:
+            self._save_profile_store(store)
 
     # === Окно «Атлеты…» ===
 

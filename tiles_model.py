@@ -100,8 +100,10 @@ def apply_suggestions(day_data, profiles, banks, names, canonical=None,
       попытке - «Имя?» её лучшего кандидата (>= HINT), на проверку;
     - группа без подтверждённых: «Имя?» лучшего кандидата группы, если
       средняя похожесть группы на него >= HINT, иначе без подсказки.
-    Подтверждённые не трогаются; сравниваются только профили текущей
-    версии; ключи банков - локальные uuid.
+    Подтверждённые не трогаются; отделённые пользователем (day_data
+    ['separate'], «Отделить» в «На проверку») - без подсказки и вне групп;
+    сравниваются только профили текущей версии; ключи банков - локальные
+    uuid.
     -> {'auto', 'hint', 'none', 'confirmed', 'new_groups'} - new_groups:
     групп без подтверждённых и без кандидата (новые люди - назвать)."""
     counts = {LABEL_AUTO: 0, LABEL_HINT: 0, LABEL_NONE: 0, LABEL_CONFIRMED: 0,
@@ -109,13 +111,19 @@ def apply_suggestions(day_data, profiles, banks, names, canonical=None,
     local = {k: v for k, v in banks.items() if ':' not in str(k)}
     profiles = ag.comparable(profiles)
     day = day_data['attempts']
+    apart = set(day_data.get('separate') or ())
     confirmed = {}
     for n in names:
         cur = entry(day, n, canonical)
         if cur is not None and cur.get('status') == CONFIRMED:
             confirmed[n] = cur['athlete']
             counts[LABEL_CONFIRMED] += 1
-    sub = {n: profiles[n] for n in names if n in profiles}
+        elif n in apart:
+            if cur is not None:
+                day.pop(n, None)
+            counts[LABEL_NONE] += 1
+    sub = {n: profiles[n] for n in names if n in profiles
+           and not (n in apart and n not in confirmed)}
     groups = ag.group_attempts(sub, threshold, w_boat) if sub else []
 
     def best(members):
@@ -188,6 +196,15 @@ def needs_profile(profiles, names, version):
     """Попытки без профиля нужной версии (их считает «Определить атлетов»)."""
     return [n for n in names
             if n not in profiles or profiles[n].get('version') != version]
+
+
+def needs_boat2(profiles, names, version):
+    """Попытки с профилем нужной версии, но без цвета лодки «без воды»
+    (профиль посчитан до boat2) - досчитать только цвет."""
+    import track_profile
+    return [n for n in names if n in profiles
+            and profiles[n].get('version') == version
+            and not track_profile.has_boat2(profiles[n])]
 
 
 def seed_samples(library, day_data, day_tag, profiles, names, version, canonical=None):

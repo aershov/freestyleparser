@@ -563,7 +563,8 @@ class AttemptsGridMixin:
 
     def export_selected_attempts(self):
         """Кнопка 'Экспорт в...': выбор папки и копирование выбранных
-        клипов (+ превью jpg) в воркере с прогрессом в логе."""
+        клипов (+ превью jpg) в воркере с прогрессом в логе. При «Узнавать
+        атлетов» - опция «по папкам атлетов» (athlete_export.py)."""
         if not self.selected_attempts:
             return
         if self._warn_if_busy():
@@ -577,42 +578,132 @@ class AttemptsGridMixin:
                      if os.path.exists(os.path.join(self.output_folder, n))), 0)
         size = i18n.tr("{n:.1f} ГБ", n=total / 1024 ** 3) if total >= 1024 ** 3 \
             else i18n.tr("{n:.0f} МБ", n=total / 1024 ** 2)
-        if not messagebox.askyesno(
-                i18n.tr("Экспорт"),
-                i18n.tr("Скопировать {n} видео (+превью, {size}) в:\n{dst}?",
-                        n=len(names), size=size, dst=dst)):
+        question = i18n.tr("Скопировать {n} видео (+превью, {size}) в:\n{dst}?",
+                           n=len(names), size=size, dst=dst)
+        layout = None
+        if self._athletes_on():
+            try:
+                layout = self._export_layout(names, dst)
+            except Exception as e:
+                self.log(i18n.tr("Ошибка подписи атлета: {err}", err=e), logging.WARNING)
+        if layout is not None:
+            choice = self._export_ask(question, layout)
+            if choice is None:
+                return
+            if not choice:
+                layout = None
+        elif not messagebox.askyesno(i18n.tr("Экспорт"), question):
             return
         self._export_names = names
         self._export_dst = dst
+        self._export_layout_map = layout
         self.processing = True
         self._lock_run_buttons()
         self._start_worker(self._export_worker)
 
+    def _export_layout(self, names, dst):
+        """Раскладка выбранных попыток по папкам атлетов: {клип: подпапка}."""
+        import athlete_export as ae
+        lib = self._ribbon_library()
+        day = self._load_day_athletes()
+        existing = [d for d in os.listdir(dst) if os.path.isdir(os.path.join(dst, d))] \
+            if os.path.isdir(dst) else []
+        return ae.plan(names, day['attempts'],
+                       lambda aid: lib.name(aid) if aid in lib.index['athletes'] else None,
+                       i18n.tr("Без имени"), lib.canonical, existing)
+
+    def _export_ask(self, question, layout):
+        """Подтверждение экспорта с опцией «по папкам атлетов» (запоминается
+        в settings.yaml: ui.export_by_athlete). -> True - по папкам,
+        False - в одну папку, None - отмена."""
+        import athlete_export as ae
+        ui = self.settings.setdefault('ui', {}) if hasattr(self, 'settings') else {}
+        top = tk.Toplevel(self.root)
+        top.title(i18n.tr("Экспорт"))
+        top.transient(self.root)
+        tk.Label(top, text=question, justify='left', wraplength=520).pack(padx=12, pady=(12, 6),
+                                                                         anchor='w')
+        var = tk.BooleanVar(value=bool(ui.get('export_by_athlete', False)))
+        tk.Checkbutton(top, text=i18n.tr("Разложить по папкам атлетов"),
+                       variable=var).pack(padx=12, anchor='w')
+        summary = ae.plan_summary(layout)
+        lines = [f"{sub} — {n}" for sub, n in summary[:12]]
+        if len(summary) > 12:
+            lines.append(i18n.tr("…и ещё {n}", n=len(summary) - 12))
+        tk.Label(top, text="\n".join(lines), justify='left', fg='#555555').pack(
+            padx=32, pady=(2, 4), anchor='w')
+        tk.Label(top, text=i18n.tr(
+            "В папку атлета - подтверждённые и узнанные попытки;\n"
+            "«Имя?» и попытки без атлета - в «{unknown}».",
+            unknown=i18n.tr("Без имени")), justify='left', fg='#888888',
+            font=('Arial', 9)).pack(padx=32, pady=(0, 8), anchor='w')
+        res = {'v': None}
+        bar = tk.Frame(top)
+        bar.pack(pady=(0, 12))
+
+        def ok():
+            res['v'] = bool(var.get())
+            top.destroy()
+        tk.Button(bar, text=i18n.tr("Экспорт"), command=ok, default=tk.ACTIVE).pack(
+            side=tk.LEFT, padx=4)
+        tk.Button(bar, text=i18n.tr("Отмена"), command=top.destroy).pack(side=tk.LEFT, padx=4)
+        top.bind('<Return>', lambda e: ok())
+        top.bind('<Escape>', lambda e: top.destroy())
+        top.grab_set()
+        self.root.wait_window(top)
+        if res['v'] is not None and ui.get('export_by_athlete', False) != res['v']:
+            ui['export_by_athlete'] = res['v']
+            try:
+                self._save_settings()
+            except Exception:
+                pass
+        return res['v']
+
     def _export_worker(self):
-        """Копирование выбранных попыток: mp4 + jpg в папку назначения."""
+        """Копирование выбранных попыток: mp4 + jpg в папку назначения
+        (по папкам атлетов - в её подпапки, без перезаписи чужих файлов)."""
+        import athlete_export as ae
         names = getattr(self, '_export_names', [])
         dst = getattr(self, '_export_dst', None)
+        layout = getattr(self, '_export_layout_map', None)
+        prefix = os.path.basename(os.path.normpath(self.output_folder))
         try:
             if not names or not dst:
                 return
-            done = 0
+            done = skipped = 0
             for i, name in enumerate(names):
                 if not self.processing:
                     break
                 src_mp4 = os.path.join(self.output_folder, name)
+                src_jpg = os.path.join(self.output_folder,
+                                       os.path.splitext(name)[0] + '.jpg')
                 try:
-                    shutil.copy2(src_mp4, os.path.join(dst, name))
-                    src_jpg = os.path.join(self.output_folder,
-                                           os.path.splitext(name)[0] + '.jpg')
-                    if os.path.exists(src_jpg):
-                        shutil.copy2(src_jpg, os.path.join(dst, os.path.basename(src_jpg)))
+                    if layout is None:
+                        shutil.copy2(src_mp4, os.path.join(dst, name))
+                        if os.path.exists(src_jpg):
+                            shutil.copy2(src_jpg, os.path.join(dst, os.path.basename(src_jpg)))
+                        shown = name
+                    else:
+                        folder = os.path.join(dst, layout.get(name) or i18n.tr("Без имени"))
+                        os.makedirs(folder, exist_ok=True)
+                        target, copy = ae.target_name(folder, name, src_mp4, prefix)
+                        if copy:
+                            shutil.copy2(src_mp4, os.path.join(folder, target))
+                        else:
+                            skipped += 1
+                        if os.path.exists(src_jpg):
+                            shutil.copy2(src_jpg, os.path.join(
+                                folder, os.path.splitext(target)[0] + '.jpg'))
+                        shown = os.path.join(layout.get(name) or '', target)
                 except Exception as e:
                     self.log(i18n.tr("  Ошибка копирования {file}: {err}", file=name, err=e), logging.ERROR)
                     continue
                 done += 1
-                self.log(i18n.tr("Экспорт {done}/{n}: {file}", done=done, n=len(names), file=name))
+                self.log(i18n.tr("Экспорт {done}/{n}: {file}", done=done, n=len(names), file=shown))
             self.log(i18n.tr("Экспорт завершён: {done} из {n} → {dst}",
                              done=done, n=len(names), dst=dst))
+            if skipped:
+                self.log(i18n.tr("Уже были в папке экспорта (не копировались): {n}", n=skipped))
             if done:
                 self._reveal_in_finder(dst)
         except Exception as e:

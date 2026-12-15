@@ -250,7 +250,12 @@ cutting.</p>
       <li><i style="color:#888">Name?</i> — a hint: looks similar, but the
           program is not sure;</li>
       <li><span style="color:#888">Athlete N</span> — a new person with no name.</li>
-    </ul></li>
+      <li><b>«Add boat colours (N)»</b> — shown if the day was scanned before
+      the program learned to tell the boat colour apart from the water. It
+      adds only the boat colour (~1 s per mark, the day's videos must be on
+      disk), so athletes in differently coloured boats are less often put in
+      one group. Names and samples do not change.</li>
+</ul></li>
   <li><b>«maybe Name»</b> — a weak hint for an unnamed group.</li>
   <li><b>«≈ Name · NN%»</b> — the most similar other group. If that group
       already has a name, clicking this line merges the groups (the program
@@ -310,18 +315,32 @@ are selected, the name goes to all of them. «Remove» clears the label. The
 player has the same thing — the <b>👤 Name</b> label under the video.</p>
 <p>Above the attempt grid there is a filter row:</p>
 <ul>
-  <li><b>All</b>, <b>No athlete</b>, <b>To review</b> (labeled by the program
-      but not confirmed yet) and a button for every name of the day — quick
-      access to one person's attempts;</li>
+  <li><b>All</b>, <b>No athlete</b>, <b>To review</b> and a button for every
+      name of the day — quick access to one person's attempts;</li>
+  <li><b>To review</b> — uncertain attempts («Name?» hints, recognized but
+      not confirmed, and «⚠ looks like two people») grouped by person, with
+      large previews: <b>«✓ This is Name»</b> confirms the group in one
+      action, <b>«Someone else…»</b> picks another name, <b>«Separate»</b>
+      under an attempt removes it from the group. «Skip →» / «← Back» move
+      between groups, <b>«As a list»</b> shows the regular grid. Both cut
+      clips and scan marks are in the queue;</li>
   <li><b>Detect athletes</b> — for a day that is already cut (for example,
       cut without the checkbox): remember the athlete in every clip and label
-      the attempts from the library. Confirmed labels are not changed;</li>
+      the attempts from the library. Confirmed labels are not changed. For
+      clips processed earlier it also adds the boat colour;</li>
   <li><b>Day groups</b> — the same cards as in the ribbon, but for cut
       clips: name a whole group with one click;</li>
   <li><b>«New people: N groups — name them»</b> — only the unnamed
       groups;</li>
   <li><b>Athletes…</b> — the athlete library window.</li>
 </ul>
+
+<p><b>Export into athlete folders.</b> The <b>Export to...</b> window (with
+«Recognize athletes» on) has a <b>«Sort into athlete folders»</b> checkbox:
+confirmed and recognized attempts are copied into a folder named after the
+athlete, «Name?» and attempts without an athlete go to «Unnamed». Files from
+other days in these folders are not overwritten. The choice is
+remembered.</p>
 
 <h3 id="library">Athlete library</h3>
 <p>The <b>Athletes…</b> button opens the list of all athletes on this
@@ -341,6 +360,22 @@ athlete was last seen. Actions:</p>
 <code>index.yaml</code> (the list of athletes) plus one sample file per
 athlete. A day's labels are in <code>athletes.yaml</code> in the day
 folder.</p>
+
+<h3 id="banks">Sharing profiles: banks</h3>
+<p>The <b>Athletes…</b> window has two tabs:</p>
+<ul>
+  <li><b>My athletes</b>: <b>«Share…»</b> saves the selected athletes into a
+      bank file (.npz) you can send to a coach or a team; <b>«My
+      profile…»</b> does the same for the «This is me» athlete only. The file
+      holds appearance features only, no frames or video. A newer version of
+      the same bank replaces the old one for the recipient.</li>
+  <li><b>Banks</b>: <b>«Import…»</b> adds a bank you received; the program
+      shows a summary and offers to link the bank's athletes to yours if it
+      is the same person (by name or similarity). «Up» / «Down» set the bank
+      order, «Link…» / «Unlink», «Remove bank».</li>
+</ul>
+<p>Recognition uses the day's labels first, then your athletes, then the
+banks in order.</p>
 
 <h2 id="player">Video player</h2>
 <p>Double-click a tile to open the built-in player:</p>

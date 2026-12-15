@@ -24,6 +24,7 @@ import tkinter as tk
 from tkinter import simpledialog
 
 import i18n
+import review_model as rv
 import ribbon_model as rm
 from window_ui import place_popup
 
@@ -65,18 +66,39 @@ class AthletesRibbonMixin:
         """Карточки ленты разметок: (основные, свёрнутые в «Остальные»).
         Заодно - карта «разметка -> карточка» для меток на плитках."""
         import day_athletes as da
+        folder = self.output_folder
+        lib = self._ribbon_library()
+        selected = {k for k, c in pending.items() if c.get('selected')}
+        self._ribbon_selected_at_render = selected
+
+        def mtime(p):
+            try:
+                return os.path.getmtime(p)
+            except OSError:
+                return 0
+        # кэш: лента и счётчик «На проверку» считают карточки в одном обновлении
+        key = (folder, tuple(pending), frozenset(selected),
+               mtime(os.path.join(folder, 'candidate_profiles.npz')),
+               mtime(da.day_file(folder)),
+               mtime(os.path.join(lib.root, 'index.yaml')) if hasattr(lib, 'root') else 0,
+               len(lib.athletes()))
+        cache = getattr(self, '_ribbon_cards_cache', None)
+        if cache and cache[0] == key:
+            main, rest = cache[1]
+            self._ribbon_by_id = {c['id']: c for c in main + rest}
+            return main, rest
         profiles = self.attribution.load_candidate_profiles()
         if not any(k in profiles for k in pending):
             return [], []
-        lib = self._ribbon_library()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
-        day = da.load_day(self.output_folder)
-        selected = {k for k, c in pending.items() if c.get('selected')}
-        self._ribbon_selected_at_render = selected
+        day = da.load_day(folder)
         cards = rm.build_cards(list(pending), profiles, day['attempts'],
                                lib.matching_banks(), names, selected=selected,
-                               separate=day.get('separate'))
-        return self._ribbon_present(cards, profiles, 'cands')
+                               separate=day.get(rv.SEPARATE))
+        main, rest = self._ribbon_present(cards, profiles, 'cands')
+        rv.drop_ok_outliers(main + rest, day.get(rv.OUTLIERS_OK))
+        self._ribbon_cards_cache = (key, (main, rest))
+        return main, rest
 
     def _ribbon_present(self, cards, profiles, src):
         """Подача карточек: одиночки - в «Остальные», ближайшая группа,
@@ -705,8 +727,10 @@ class AthletesRibbonMixin:
         if day is None:
             day = self._load_day_athletes()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
-        cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names)
+        cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names,
+                              separate=day.get(rv.SEPARATE))
         rm.card_outliers(cards, profiles)
+        rv.drop_ok_outliers(cards, day.get(rv.OUTLIERS_OK))
         for c in cards:
             c['src'] = 'clips'
         self._clip_cards_cache = (key, cards)
@@ -724,8 +748,12 @@ class AthletesRibbonMixin:
         self.update_attempt_thumbnails()
 
     def _render_clips_view(self, max_cols):
-        """Карточки групп клипов в панели попыток (вместо сетки)."""
+        """Карточки групп клипов в панели попыток (вместо сетки); режим
+        'review' - «На проверку» по группам (athletes_review.py)."""
         mode = getattr(self, '_clips_view', None)
+        if mode == 'review':
+            self._render_review_view(max_cols)
+            return
         frame = self.attempts_scrollable_frame
         head = tk.Frame(frame)
         head.grid(row=0, column=0, columnspan=max_cols, sticky='w', padx=5, pady=(6, 2))

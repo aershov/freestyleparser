@@ -5,7 +5,8 @@
   подсказка auto (имя), hint («Имя?»), нет («+»); клик - меню имён,
   выбор = подтверждение + образец в библиотеку; при нескольких
   отмеченных плитках имя назначается всем отмеченным;
-- фильтры над сеткой: Все · Без атлета · На проверку · <Имя>;
+- фильтры над сеткой: Все · Без атлета · На проверку (по группам,
+  athletes_review.py) · <Имя>;
 - «Определить атлетов»: профили клипов по треку + подсказки;
 - «Атлеты…» - окно библиотеки (athletes_window.py);
 - при открытии дня - однократный перенос mapping.yaml/assignments.yaml.
@@ -108,7 +109,7 @@ class AthletesTilesMixin:
 
         chip(i18n.tr("Все ({n})", n=counts[tm.F_ALL]), (tm.F_ALL,))
         chip(i18n.tr("Без атлета ({n})", n=counts[tm.F_NONE]), (tm.F_NONE,))
-        chip(i18n.tr("На проверку ({n})", n=counts[tm.F_REVIEW]), (tm.F_REVIEW,))
+        self._review_chip(bar, counts[tm.F_REVIEW], cur == (tm.F_REVIEW,))
         for aid, n in sorted(counts['athletes'].items(),
                              key=lambda kv: (-kv[1], self._athlete_name(kv[0]).casefold())):
             chip(f"{self._athlete_name(aid)} ({n})", (tm.F_ATHLETE, aid))
@@ -139,6 +140,7 @@ class AthletesTilesMixin:
 
     def _set_athletes_filter(self, flt):
         self._athletes_filter = flt
+        self._clips_view = None   # из «Групп дня» / «На проверку» - к сетке
         self.update_attempt_thumbnails()
 
     def _filter_by_athletes(self, files):

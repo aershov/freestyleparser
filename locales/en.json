@@ -556,5 +556,10 @@
   "то же имя": "same name",
   "уже связан": "already linked",
   "это ваш атлет": "your own athlete",
-  "— новый человек —": "— new person —"
+  "— новый человек —": "— new person —",
+  "Не удалось сохранить детализацию групп: {err}": "Could not save group detail: {err}",
+  "Группы: крупнее": "Groups: coarser",
+  "Порог похожести {thr:.2f}": "Similarity threshold {thr:.2f}",
+  "мельче · групп: {n}": "finer · groups: {n}",
+  "Насколько крупно собирать попытки в группы.\nКрупнее - меньше групп, но чаще попадаются чужие попытки;\nмельче - группы чище, но один атлет дробится на несколько.\nПодтверждённые имена и отметки ✓/✗ при этом не меняются,\nразные подтверждённые атлеты в одну группу не попадают.\nПоложение запоминается для этого дня.": "How coarsely attempts are grouped.\nCoarser - fewer groups, but other people's attempts slip in more often;\nfiner - cleaner groups, but one athlete splits into several.\nConfirmed names and ✓/✗ marks stay as they are,\ndifferent confirmed athletes never end up in one group.\nThe position is remembered for this day."
 }

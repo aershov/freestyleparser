@@ -118,3 +118,42 @@ def migrate_day(folder, library):
     data['migrated_from'] = ['mapping.yaml', 'assignments.yaml']
     save_day(folder, data)
     return count
+
+
+# === Уровень детализации групп дня (processing.yaml дня) ===
+
+PROCESSING_FILE = 'processing.yaml'
+GROUP_LEVEL_KEY = 'athletes_group_level'
+
+
+def load_group_level(folder, default=None):
+    """Положение ползунка «Группы: крупнее ... мельче» дня
+    (processing.yaml: processing-config.athletes_group_level); дня без
+    ключа или с мусором - default."""
+    import athlete_groups as ag
+    if default is None:
+        default = ag.DEFAULT_GROUP_LEVEL
+    path = os.path.join(folder, PROCESSING_FILE)
+    try:
+        with open(path, 'r', encoding='utf-8') as fh:
+            cfg = (yaml.safe_load(fh) or {}).get('processing-config') or {}
+    except (OSError, yaml.YAMLError, AttributeError):
+        return default
+    if not isinstance(cfg, dict) or cfg.get(GROUP_LEVEL_KEY) is None:
+        return default
+    return ag.clamp_group_level(cfg.get(GROUP_LEVEL_KEY))
+
+
+def save_group_level(folder, level):
+    """Записывает уровень в processing.yaml дня, остальное не трогая."""
+    import athlete_groups as ag
+    path = os.path.join(folder, PROCESSING_FILE)
+    config = {}
+    if os.path.exists(path):
+        with open(path, 'r', encoding='utf-8') as fh:
+            config = yaml.safe_load(fh) or {}
+    if not isinstance(config.get('processing-config'), dict):
+        config['processing-config'] = {}
+    config['processing-config'][GROUP_LEVEL_KEY] = ag.clamp_group_level(level)
+    with open(path, 'w', encoding='utf-8') as fh:
+        yaml.dump(config, fh, allow_unicode=True)

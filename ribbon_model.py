@@ -67,7 +67,10 @@ def build_cards(keys, profiles, day_attempts, banks, names=None, selected=None,
     names - {uuid: имя} локальных атлетов; selected - ключи отмеченных
     разметок (для состава; None - состав не ограничен); separate - ключи,
     которые пользователь убрал из группы («✗ не он»): каждый - своя
-    карточка, в группы не сливается.
+    карточка, в группы не сливается; threshold - порог групп (ползунок
+    детализации, athlete_groups.GROUP_LEVELS). Подтверждённые в группировке
+    не участвуют (карточка на атлета), поэтому при любом пороге разные
+    подтверждённые атлеты не склеиваются, а имена и ✓/✗ не теряются.
     -> [{'id', 'members', 'representative', 'athlete', 'level'
     ('confirmed'|'auto'|'hint'|'none'), 'name', 'number' (для «Атлет N»),
     'score', 'candidates': [(ключ, имя, похожесть)], 'similar_to':
@@ -297,15 +300,17 @@ def transfer_cut(day_data, key, clip_name):
 # === Лента для нарезанных клипов дня ===
 
 def clip_cards(clips, profiles, day_attempts, banks, names=None, w_boat=ag.W_BOAT,
-               separate=None):
+               separate=None, threshold=ag.GROUP_THRESHOLD):
     """Карточки ленты для нарезанных клипов (attempt_profiles.npz; ключи -
     имена клипов). Как build_cards, но имя группе без подтверждённых
     ставится сплошным (auto), только если правило по группам дня
     (tiles_model.apply_suggestions) уже подписало так все её клипы;
     иначе - не выше подсказки «Имя?». Состава (отметок) у клипов нет.
-    separate - отделённые клипы («Отделить»): каждый - своя карточка."""
+    separate - отделённые клипы («Отделить»): каждый - своя карточка.
+    threshold - порог групп (ползунок детализации)."""
     cards = build_cards(clips, profiles, day_attempts, banks, names,
-                        selected=None, w_boat=w_boat, separate=separate)
+                        selected=None, threshold=threshold, w_boat=w_boat,
+                        separate=separate)
     for c in cards:
         if c['level'] != ag.LEVEL_AUTO:
             continue

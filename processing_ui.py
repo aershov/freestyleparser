@@ -740,6 +740,10 @@ class ProcessingBlocksMixin:
     def load_processing_config(self):
         """Загружает конфигурацию обработки из файла"""
         self.learned = None  # выученное сканом - своё у каждого дня
+        # ползунок детализации групп атлетов - тоже свой у каждого дня
+        import day_athletes as da
+        self.athletes_group_level = da.load_group_level(
+            os.path.dirname(self.processing_config_file))
         self.entry_zone = None
         if os.path.exists(self.processing_config_file):
             with open(self.processing_config_file, "r", encoding="utf-8") as f:
@@ -882,6 +886,10 @@ class ProcessingBlocksMixin:
                 [list(p) for p in self.entry_zone]
         if getattr(self, 'learned', None):
             config['processing-config']['learned'] = self.learned
+        level = getattr(self, 'athletes_group_level', None)
+        if level is not None:
+            import day_athletes as da
+            config['processing-config'][da.GROUP_LEVEL_KEY] = int(level)
 
         os.makedirs(os.path.dirname(self.processing_config_file), exist_ok=True)
         with open(self.processing_config_file, "w", encoding="utf-8") as f:

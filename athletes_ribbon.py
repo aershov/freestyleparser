@@ -23,6 +23,7 @@ import threading
 import tkinter as tk
 from tkinter import simpledialog
 
+import athlete_groups as ag
 import i18n
 import review_model as rv
 import ribbon_model as rm
@@ -52,6 +53,58 @@ class AthletesRibbonMixin:
             lock = self._ribbon_lock = threading.Lock()
         return lock
 
+    # === Детализация групп (ползунок «Группы: крупнее ... мельче») ===
+
+    def _ribbon_group_level(self):
+        return ag.clamp_group_level(getattr(self, 'athletes_group_level',
+                                            ag.DEFAULT_GROUP_LEVEL))
+
+    def _ribbon_group_threshold(self):
+        return ag.level_threshold(self._ribbon_group_level())
+
+    def _ribbon_set_group_level(self, level):
+        """Новое положение ползунка: сохраняется в processing.yaml дня,
+        лента перестраивается (имена и ✓/✗ не меняются)."""
+        import day_athletes as da
+        level = ag.clamp_group_level(level)
+        if level == self._ribbon_group_level():
+            return
+        self.athletes_group_level = level
+        folder = getattr(self, 'output_folder', None)
+        if folder and os.path.isdir(folder):
+            try:
+                da.save_group_level(folder, level)
+            except OSError as e:
+                self.log(i18n.tr("Не удалось сохранить детализацию групп: {err}", err=e),
+                         logging.WARNING)
+        self.need_update_attempts = True
+
+    def _render_group_level(self, head, n_groups):
+        """Строка «Группы: крупнее ●──○──○──○──○ мельче · групп: N» в шапке
+        ленты: клик по делению - другой порог группировки."""
+        row = tk.Frame(head)
+        row.pack(side=tk.LEFT, padx=(12, 2))
+        tk.Label(row, text=i18n.tr("Группы: крупнее"), fg="#555555").pack(side=tk.LEFT)
+        cur = self._ribbon_group_level()
+        for i, thr in enumerate(ag.GROUP_LEVELS):
+            if i:
+                tk.Label(row, text="──", fg="#999999").pack(side=tk.LEFT)
+            dot = tk.Label(row, text="●" if i == cur else "○", cursor='hand2',
+                           fg="#1e88e5" if i == cur else "#777777",
+                           font=('Arial', 12))
+            dot.pack(side=tk.LEFT)
+            dot.bind('<Button-1>', lambda e, lv=i: self._ribbon_set_group_level(lv))
+            self._attach_tooltip(dot, i18n.tr("Порог похожести {thr:.2f}", thr=thr))
+        tk.Label(row, text=i18n.tr("мельче · групп: {n}", n=n_groups),
+                 fg="#555555").pack(side=tk.LEFT)
+        self._attach_tooltip(row, i18n.tr(
+            "Насколько крупно собирать попытки в группы.\n"
+            "Крупнее - меньше групп, но чаще попадаются чужие попытки;\n"
+            "мельче - группы чище, но один атлет дробится на несколько.\n"
+            "Подтверждённые имена и отметки ✓/✗ при этом не меняются,\n"
+            "разные подтверждённые атлеты в одну группу не попадают.\n"
+            "Положение запоминается для этого дня."))
+
     def _ribbon_enabled(self):
         return bool((getattr(self, 'processing_params', None) or {})
                     .get('athletes_enabled', 0.0))
@@ -77,7 +130,8 @@ class AthletesRibbonMixin:
             except OSError:
                 return 0
         # кэш: лента и счётчик «На проверку» считают карточки в одном обновлении
-        key = (folder, tuple(pending), frozenset(selected),
+        threshold = self._ribbon_group_threshold()
+        key = (folder, threshold, tuple(pending), frozenset(selected),
                mtime(os.path.join(folder, 'candidate_profiles.npz')),
                mtime(da.day_file(folder)),
                mtime(os.path.join(lib.root, 'index.yaml')) if hasattr(lib, 'root') else 0,
@@ -94,7 +148,7 @@ class AthletesRibbonMixin:
         day = da.load_day(folder)
         cards = rm.build_cards(list(pending), profiles, day['attempts'],
                                lib.matching_banks(), names, selected=selected,
-                               separate=day.get(rv.SEPARATE))
+                               threshold=threshold, separate=day.get(rv.SEPARATE))
         main, rest = self._ribbon_present(cards, profiles, 'cands')
         rv.drop_ok_outliers(main + rest, day.get(rv.OUTLIERS_OK))
         self._ribbon_cards_cache = (key, (main, rest))
@@ -219,6 +273,7 @@ class AthletesRibbonMixin:
                       command=lambda v=value: self._ribbon_select_all(v)).pack(side=tk.LEFT, padx=2)
         self._ribbon_count_label = tk.Label(head, fg="#555555")
         self._ribbon_count_label.pack(side=tk.LEFT, padx=10)
+        self._render_group_level(head, len(main) + len(rest))
         colour = self._ribbon_boat2_todo(pending)
         if colour and not self.processing:
             btn = tk.Button(head, text=i18n.tr("Досчитать цвет лодок ({n})", n=len(colour)),
@@ -716,7 +771,9 @@ class AthletesRibbonMixin:
                 return os.path.getmtime(p)
             except OSError:
                 return 0
-        key = (folder, tuple(clips), mtime(os.path.join(folder, 'attempt_profiles.npz')),
+        threshold = self._ribbon_group_threshold()
+        key = (folder, threshold, tuple(clips),
+               mtime(os.path.join(folder, 'attempt_profiles.npz')),
                mtime(da.day_file(folder)),
                mtime(os.path.join(lib.root, 'index.yaml')) if hasattr(lib, 'root') else 0,
                len(lib.athletes()))
@@ -728,7 +785,7 @@ class AthletesRibbonMixin:
             day = self._load_day_athletes()
         names = {k: a.get('name') for k, a in lib.athletes().items()}
         cards = rm.clip_cards(clips, profiles, day['attempts'], lib.matching_banks(), names,
-                              separate=day.get(rv.SEPARATE))
+                              separate=day.get(rv.SEPARATE), threshold=threshold)
         rm.card_outliers(cards, profiles)
         rv.drop_ok_outliers(cards, day.get(rv.OUTLIERS_OK))
         for c in cards:
@@ -775,6 +832,8 @@ class AthletesRibbonMixin:
         tk.Button(head, text=i18n.tr("Все группы") if other == 'all'
                   else i18n.tr("Только новые"),
                   command=lambda: self.open_clips_view(other)).pack(side=tk.LEFT)
+        if cards:
+            self._render_group_level(head, len(main) + len(rest))
         self._attach_tooltip(head, i18n.tr(
             "Нарезанные попытки дня, сгруппированные по похожести атлета.\n"
             "Клик по подписи - назвать группу; двойной клик по превью - видео.\n"

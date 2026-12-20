@@ -20,6 +20,11 @@
 import numpy as np
 
 GROUP_THRESHOLD = 0.89   # average linkage: группы сливаются при похожести >= порога
+# Ползунок «Группы: крупнее ... мельче» в лентах «Атлеты дня» / «Группы дня»:
+# пороги группировки по делениям (уровень сохраняется на день, по умолчанию -
+# 0.89). Пороги имён (AUTO/HINT) и цвет лодки от уровня не зависят.
+GROUP_LEVELS = (0.80, 0.83, 0.86, 0.89, 0.92)
+DEFAULT_GROUP_LEVEL = 3
 AUTO_THRESHOLD = 0.88    # присвоить молча
 AUTO_MARGIN = 0.03       # ... и отрыв от второго кандидата
 HINT_THRESHOLD = 0.85    # подсказать (пользователь подтверждает)
@@ -123,18 +128,47 @@ def boat2_adjust(profiles, names):
 
 # === Группы ===
 
-def _average_linkage(S, threshold):
+def clamp_group_level(level):
+    """Уровень ползунка 0..len(GROUP_LEVELS)-1; мусор - по умолчанию."""
+    try:
+        level = int(level)
+    except (TypeError, ValueError):
+        return DEFAULT_GROUP_LEVEL
+    return min(max(level, 0), len(GROUP_LEVELS) - 1)
+
+
+def level_threshold(level):
+    """Порог группировки для уровня ползунка."""
+    return GROUP_LEVELS[clamp_group_level(level)]
+
+
+def _average_linkage(S, threshold, labels=None):
     """Иерархическая кластеризация average linkage (UPGMA) по матрице
     похожести: сливаем пару кластеров с наибольшей средней похожестью,
     пока она >= threshold. То же, что scipy linkage('average') + fcluster
     по расстоянию 1 - threshold, но без scipy (в CI его нет).
+    labels - по элементу: метка или None; кластеры с разными метками не
+    сливаются ни при каком пороге (cannot-link: разные подтверждённые
+    атлеты, «✗ не он»). Метки кластера только копятся, поэтому запрет,
+    раз возникнув, остаётся.
     -> список кластеров (списки индексов по возрастанию)."""
     n = len(S)
     sim = np.array(S, dtype=float)
     np.fill_diagonal(sim, -np.inf)
+    marks = [set() if lab is None else {lab} for lab in (labels or [None] * n)]
+
+    def forbid(i):
+        if not marks[i]:
+            return
+        for k in range(n):
+            if k != i and active[k] and marks[k] and marks[k] != marks[i]:
+                sim[i, k] = sim[k, i] = -np.inf
+
     size = np.ones(n)
     clusters = {i: [i] for i in range(n)}
     active = np.ones(n, dtype=bool)
+    for i in range(n):
+        forbid(i)
     while active.sum() > 1:
         masked = np.where(active[:, None] & active[None, :], sim, -np.inf)
         i, j = np.unravel_index(int(np.argmax(masked)), masked.shape)
@@ -142,22 +176,27 @@ def _average_linkage(S, threshold):
             break
         i, j = min(i, j), max(i, j)
         # средняя похожесть нового кластера с остальными - взвешенная по размерам
-        row = (sim[i] * size[i] + sim[j] * size[j]) / (size[i] + size[j])
+        with np.errstate(invalid='ignore'):
+            row = (sim[i] * size[i] + sim[j] * size[j]) / (size[i] + size[j])
         sim[i, :] = row
         sim[:, i] = row
         sim[i, i] = -np.inf
+        marks[i] |= marks[j]
         active[j] = False
         sim[j, :] = -np.inf
         sim[:, j] = -np.inf
         size[i] += size[j]
         clusters[i] = sorted(clusters[i] + clusters.pop(j))
+        forbid(i)
     return [clusters[k] for k in sorted(clusters)]
 
 
-def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
+def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT, labels=None):
     """Группы попыток дня. profiles: {имя попытки: {'vest', 'boat'}}.
     Average linkage по похожести попытка-попытка; группы сливаются, пока
-    средняя похожесть между ними >= threshold. Порядок детерминирован:
+    средняя похожесть между ними >= threshold. labels - {имя попытки:
+    метка} (подтверждённый атлет, своя метка у «✗ не он»): группы с
+    разными метками не сливаются никогда. Порядок детерминирован:
     группы по убыванию размера, затем по первой попытке.
     -> [{'members': [имена по порядку], 'representative': имя попытки,
     ближайшей к центру группы (для превью), 'cohesion': средняя похожесть
@@ -168,7 +207,8 @@ def group_attempts(profiles, threshold=GROUP_THRESHOLD, w_boat=W_BOAT):
     if len(names) == 1:
         return [{'members': names, 'representative': names[0], 'cohesion': 1.0}]
     S = sim_matrix(profiles, names, w_boat)
-    idx = _average_linkage(S + boat2_adjust(profiles, names), threshold)
+    lab = [labels.get(n) for n in names] if labels else None
+    idx = _average_linkage(S + boat2_adjust(profiles, names), threshold, lab)
     groups = []
     for members in idx:
         sub = S[np.ix_(members, members)]
